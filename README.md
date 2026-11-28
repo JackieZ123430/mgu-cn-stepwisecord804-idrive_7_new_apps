@@ -3,12 +3,19 @@
 Apps for the BMW iDrive 7 head unit (MGU), meant to be installed through the
 [MGU Store](https://github.com/robertnisipeanu/mgu-store).
 
-> **Status:** this repository is set up but **not buildable yet**. The app kit
-> (`kit/`) still has to be added; see [Next steps](#next-steps).
-
 | App | Id | Status |
 |---|---|---|
-| Starter Gauge | `swc_starter` | template: rpm dial, speed, peak rpm. Not built or run yet |
+| Starter Gauge | `swc_starter` | template: rpm dial, speed, peak rpm. Runs in the emulator; not run on a car yet |
+
+![Starter Gauge in the live emulator](docs/emulator-swc_starter.png)
+
+*Starter Gauge in the live emulator (`node kit/tools/emu.js swc_starter`), on demo data.*
+
+The app kit in `kit/` and the install scripts in `deploy/` are copied from
+[cauliflowermossgrape/idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps)
+(MIT, `LICENSE.MIT`). `kit/UPSTREAM` names the commit and lists the one local change.
+`kit/renderd` and the emulator's draw engine (`kit/emu/wasm`, `kit/emu/web/gfx`) are
+GPL-3.0-or-later and keep their own licence files.
 
 ---
 
@@ -81,14 +88,15 @@ Explore them with `kit/tools/sigdoc.py` against your unit's catalog
 
 ---
 
-## Development workflow (once `kit/` is in place)
+## Development workflow
 
 You need only Python 3.6+ and Node.js 14+; no npm packages, no Docker.
 
 ```sh
 node kit/tools/emu.js swc_starter                       # live emulator -> http://localhost:8077
 python3 kit/tools/build.py swc_starter --preview-only   # offline build, no SDK (not installable)
-node kit/tools/preview.js dist/swc_starter out wait=8   # PNG of each frame, demo data
+node kit/tools/preview.js dist/swc_starter out wait=8 render                       # a PNG of the screen
+node kit/tools/preview.js dist/swc_starter out wait=6 render --set theme=ice       # ...with a setting
 
 # with oap-sdk extracted from your car:
 scp root@<unit>:'/usr/lib/oap-mainapp/preinstalled_apps/x_call@*.tgz' .
@@ -99,7 +107,9 @@ python3 kit/tools/build.py swc_starter                  # -> dist/swc_starter@0.
 
 In the emulator: mouse = touch, the wheel or `[` `]` turns the knob, `Enter` presses it, the
 arrow keys push it, `Backspace` is BACK. The side panel feeds a demo drive or manual signal
-sliders, and lets you change the settings live.
+sliders, and lets you change the settings live. Save a file under `apps/<id>/` and the app is
+rebuilt and restarted in about a second. Without `oap-sdk/` the emulator builds an offline
+preview (the local change in `kit/UPSTREAM`); upstream it needs the SDK.
 
 **Install on the car through the Store:** MGU Store > Sources > Add source >
 `StepwiseCord804/Idrive_7_new_apps`, on a branch or Tags. Also install `idrive7-renderd`
@@ -109,14 +119,12 @@ sliders, and lets you change the settings live.
 
 ## Next steps
 
-1. **Add the kit.** Copy `kit/` from
-   [cauliflowermossgrape/idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps)
-   at a pinned commit, as hexlay's repository does, and keep its `LICENSE` (MIT) as
-   `LICENSE.MIT`. `kit/renderd` and the emulator's draw engine are GPL-3.0-or-later and keep
-   their own licence files.
-2. **Run the starter in the emulator** and fix anything the untested template gets wrong.
-3. **Pick the first real app**, copy `apps/swc_starter/`, and give the copy a new id and
-   `loggingId`.
-4. Add CI that runs the kit's tests on Node 8.
+1. **Pick the first real app**: copy `apps/swc_starter/` to `apps/swc_<name>/`, then give it a
+   new `id`, `title` and `loggingId` (`OAN2`, ...).
+2. **Extract `oap-sdk` from your car** and build an installable package, or add this repository
+   as a Store source and let the car build it.
+3. **Add CI** that runs the kit's tests (`kit/tools/test_*.js`) and a preview build on Node 8.
+4. **Updating the kit:** copy `kit/` and `deploy/` again from a newer upstream commit, then
+   apply the change listed in `kit/UPSTREAM` again.
 
 Not affiliated with or endorsed by BMW AG.

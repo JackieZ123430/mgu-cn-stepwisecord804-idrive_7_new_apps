@@ -1,0 +1,5 @@
+cauliflowermossgrape/idrive7-apps f54fc279d309ca12eba129b676d755c6f02f5a06 (2026-11-26)
+kit/ and deploy/ are copied unchanged from that commit.
+
+Local changes:
+- kit/tools/emu.js: builds with --preview-only when oap-sdk/ is missing, so the emulator runs without BMW's SDK.
