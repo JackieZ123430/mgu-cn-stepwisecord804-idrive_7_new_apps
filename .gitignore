@@ -1,0 +1,15 @@
+# BMW's SDK: proprietary, extract it from your own head unit, never commit it
+oap-sdk/
+# build output: every .mgu contains BMW's SDK
+dist/
+*.mgu
+# emulator / preview output
+preview/
+# your unit's service catalog (copied from the car)
+reference/someip-interfaces.json
+# anything that identifies a car
+*.vin
+id_rsa*
+enrollments/
+node_modules/
+.DS_Store

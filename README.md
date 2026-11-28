@@ -1,0 +1,122 @@
+# iDrive 7 new apps
+
+Apps for the BMW iDrive 7 head unit (MGU), meant to be installed through the
+[MGU Store](https://github.com/robertnisipeanu/mgu-store).
+
+> **Status:** this repository is set up but **not buildable yet**. The app kit
+> (`kit/`) still has to be added; see [Next steps](#next-steps).
+
+| App | Id | Status |
+|---|---|---|
+| Starter Gauge | `swc_starter` | template: rpm dial, speed, peak rpm. Not built or run yet |
+
+---
+
+## How iDrive 7 apps work (from the reference repositories)
+
+| Repository | What it is | What to take from it |
+|---|---|---|
+| [cauliflowermossgrape/idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps) | the **app kit** (MIT): runtime, build, emulator, GPU renderer `mgu-renderd`, controller gate; 15 apps | **the base to build on**; README sections 6 and 7 are the developer guide |
+| [hexlay/idrive7-system-monitor](https://github.com/hexlay/idrive7-system-monitor) | one app (System Monitor) in its own repository, on a copy of that kit | **the layout to copy**: `apps/`, a vendored `kit/` and `mgu-repo.json` |
+| [robertnisipeanu/mgu-store](https://github.com/robertnisipeanu/mgu-store) | the Store on the car: sources, updater, deploy tool, renderer | `docs/PUBLISHING.md`: how the Store reads a repository |
+| [robertnisipeanu/idrive-apps](https://github.com/robertnisipeanu/idrive-apps) | Maps on cluster (CarPlay/Android Auto map on the instrument cluster) | native C++ tools, `cluster-render`, release/catalog tooling |
+| [IterioDev/car-apps](https://github.com/IterioDev/car-apps) | apps plus root **tools** (Comfort, Overlays, Turn View...), mostly iDrive 8 | how apps pair with native tools (`component.json`, systemd units) |
+
+### The pieces
+
+```
+ your repo (source only)                    the car
+ ─────────────────────────                  ──────────────────────────────────────────────
+ apps/<id>/app.json   ──► MGU Store reads ──► builds with kit/tools/build.py + the car's own oap-sdk
+ apps/<id>/main.js        mgu-repo.json       ──► BMW app platform (OAP, Node 8) runs main.js
+ kit/ (runtime, build)                        ──► the app draws through mgu-renderd (GPU, 60 fps)
+```
+
+- **An app is two files:** `apps/<id>/app.json` (what it is: id, signals, screens,
+  settings) and `main.js` (what it does). `build.py` generates the BMW package around them
+  (RHMI layout, entry point, icon, the 33 locale tables, manifest, permissions).
+- **BMW's `oap-sdk` is never committed.** It's proprietary. You extract it from your own
+  head unit (`kit/tools/extract_sdk.js`), and the Store builds on the car using the car's copy.
+  A `.mgu` you build yourself contains the SDK: keep it for your own car.
+- **Runtime is Node 8 on the car** (8.9.4 / 8.16.2). Avoid syntax newer than that: no
+  `?.`, `??`, class fields or top-level `await`. `async`/`await` works.
+- **Drawing:** a 1600 x 520 canvas per frame (`ctx.canvas`). Page content goes between
+  `G.TOP` (44) and `G.BOTTOM` (512). Templates in `kit/runtime/gauges.js`: `panel`, `radial`,
+  `bar`, `chart`, `table`, `stat`, `gear`, `shiftLights`, `gmeter`, ...
+- **Signals** come over SOME/IP. Declare each one in `app.json`: `r` = read once (needs a
+  getter), `s` = subscribe, `w` = write. Mark nice-to-have ones `"_optional"` so a car
+  without them can still install the app. `kit/car.js` gives you `rpm`, `speed`, `gLong`,
+  `gLat`, `coolant`, `oil`, `gear` and `torque` in real units, and switches to a simulated
+  drive when the car sends nothing for 5 s.
+
+### Common signals (scaling as `car.js` applies it)
+
+| Value | Interface · field | Scaling |
+|---|---|---|
+| Engine speed | `vehicle.CDS` · `statusEngineSpeed2` | × 0.25 rpm |
+| Vehicle speed | `vehicle.Vehicle2` · `statusCarSpeed2` | × 0.015625 km/h |
+| Coolant / oil temp | `vehicle.CDS` · `statusEngineTemperature` | × 1 − 48 °C |
+| Long. / lat. accel | `vehicle.CDS2` · `status{Longitudinal,Lateral}AccelerationMassCenter` | × 0.002 − 65 m/s² |
+| Gear | `vehicle.VehicleInformation` · `statusGearboxDrive` | R = 1, N/P = 2, 1st = 3 … |
+| Engine torque | `vehicle.FES` · `statusActualValueTorque2` | raw 4095 = invalid |
+
+Interface names are prefixed `de.bmw.infotainment.` (Gear's is `de.bmw.infrastructure.`).
+There are many more (boost, steering angle, wheel speeds, pedals, TPMS, the battery).
+Explore them with `kit/tools/sigdoc.py` against your unit's catalog
+(`reference/someip-interfaces.json`, copied from the car, never committed).
+
+### Rules the Store enforces
+
+- **Unique id with your own prefix.** This repository uses `swc_`. BMW's ids (`store`,
+  `x_call`, ...) can hide tiles.
+- **Unique 4-character `loggingId`.** Already taken: `OA93`–`OA9F`, `OAA0`, `OAA2`, `OAA4`,
+  `OASM`, `STOR`, `WOCA`. This repository uses `OANx`.
+- **`"mguHmi": ["ID7"]`** (or `["ID7", "ID8"]` once the app is tested on iDrive 8).
+- **Native programs ship as tools** (`component.json`), not inside an app.
+- **Safety:** games and anything distracting get a `parkedOnly` setting, on by default
+  (`require('./kit/parked')`). Never write to car signals (`w`) or run diagnostics while
+  driving unless that is the whole point and it has been tested.
+- **Apps must never exit on their own.** The platform treats it as a crash and can hide
+  the app. Never `kill` an app process on the car; use `systemctl restart oapcontroller`.
+
+---
+
+## Development workflow (once `kit/` is in place)
+
+You need only Python 3.6+ and Node.js 14+; no npm packages, no Docker.
+
+```sh
+node kit/tools/emu.js swc_starter                       # live emulator -> http://localhost:8077
+python3 kit/tools/build.py swc_starter --preview-only   # offline build, no SDK (not installable)
+node kit/tools/preview.js dist/swc_starter out wait=8   # PNG of each frame, demo data
+
+# with oap-sdk extracted from your car:
+scp root@<unit>:'/usr/lib/oap-mainapp/preinstalled_apps/x_call@*.tgz' .
+mkdir x_call && tar xzf x_call@*.tgz -C x_call
+node kit/tools/extract_sdk.js x_call/javascript/app.js  # writes ./oap-sdk/
+python3 kit/tools/build.py swc_starter                  # -> dist/swc_starter@0.1.0.mgu
+```
+
+In the emulator: mouse = touch, the wheel or `[` `]` turns the knob, `Enter` presses it, the
+arrow keys push it, `Backspace` is BACK. The side panel feeds a demo drive or manual signal
+sliders, and lets you change the settings live.
+
+**Install on the car through the Store:** MGU Store > Sources > Add source >
+`StepwiseCord804/Idrive_7_new_apps`, on a branch or Tags. Also install `idrive7-renderd`
+(and `mgu-inputgate` if the app grabs the controller) from `cauliflowermossgrape/idrive7-apps`.
+
+---
+
+## Next steps
+
+1. **Add the kit.** Copy `kit/` from
+   [cauliflowermossgrape/idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps)
+   at a pinned commit, as hexlay's repository does, and keep its `LICENSE` (MIT) as
+   `LICENSE.MIT`. `kit/renderd` and the emulator's draw engine are GPL-3.0-or-later and keep
+   their own licence files.
+2. **Run the starter in the emulator** and fix anything the untested template gets wrong.
+3. **Pick the first real app**, copy `apps/swc_starter/`, and give the copy a new id and
+   `loggingId`.
+4. Add CI that runs the kit's tests on Node 8.
+
+Not affiliated with or endorsed by BMW AG.
