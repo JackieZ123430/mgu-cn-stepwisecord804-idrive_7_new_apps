@@ -79,13 +79,15 @@ void main() {
 }`;
 
     /* An arc gauge: a band of width u_arc.w px at radius u_arc.z px about the layer's centre, from angle u_arc.x over
-     * u_arc.y degrees (negative: anticlockwise; 0 up, clockwise), filled to u_level (0..1) in u_color. */
+     * u_arc.y degrees (negative: anticlockwise; 0 up, clockwise), filled to u_level (0..1) in u_color; u_seg: (number
+     * of segments, gap px between them; 0: one band). */
     const ARC = HEAD + `
 uniform vec2 u_size;
 uniform vec4 u_arc;
 uniform float u_level;
 uniform vec4 u_color;
 uniform vec4 u_track;
+uniform vec2 u_seg;
 varying vec2 v_uv;
 void main() {
     vec2 p = (v_uv - 0.5) * u_size;
@@ -95,6 +97,12 @@ void main() {
     float t = rel / sweep;
     float band = clamp(u_arc.w * 0.5 - abs(r - u_arc.z) + 0.5, 0.0, 1.0);
     float along = clamp(rel * 0.0174533 * r + 0.5, 0.0, 1.0) * clamp((sweep - rel) * 0.0174533 * r + 0.5, 0.0, 1.0);
+    if (u_seg.x > 0.5) {
+        // segments: a gap of u_seg.y px between them; one is lit when its middle is within the level
+        float k = t * u_seg.x, edge = (0.5 - abs(fract(k) - 0.5)) * radians(sweep) / u_seg.x * r;
+        along *= clamp(edge - u_seg.y * 0.5 + 0.5, 0.0, 1.0);
+        t = (floor(k) + 0.5) / u_seg.x;
+    }
     vec4 c = t <= u_level ? u_color : u_track;
     float a = band * along * c.a;
     gl_FragColor = vec4(c.rgb * a, a);

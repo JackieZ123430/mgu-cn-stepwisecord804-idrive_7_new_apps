@@ -57,7 +57,7 @@
         },
         arc: {
             value: ['fuel', 'e', VALUES.arc], x: [960, 'n', -400, 2400], y: [360, 'n', -400, 1200], radius: [280, 'n', 10, 720],
-            width: [12, 'n', 1, 200], start: [152, 'n', -360, 360], sweep: [56, 'n', -360, 360],
+            width: [12, 'n', 1, 200], start: [152, 'n', -360, 360], sweep: [56, 'n', -360, 360], segments: [0, 'n', 0, 60], gap: [4, 'n', 0, 40],
             min: ['auto', 'v', -1000, 100000], max: ['auto', 'v', -1000, 100000], color: ['#ffffff', 'c'], track: ['#292e38', 'c'],
             low: ['auto', 'v', -1000, 100000], lowColor: ['#ff8c1a', 'c'], high: ['auto', 'v', -1000, 100000], highColor: ['#ff3326', 'c'],
         },

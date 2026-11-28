@@ -165,7 +165,8 @@
             } else if (p.type === 'arc') {
                 const S = Math.ceil(2 * (p.radius + p.width / 2) + 4);
                 layers.push({ shader: 'ARC', klass: KLASS, z, x: Math.round(p.x - S / 2), y: Math.round(p.y - S / 2), w: S, h: S,
-                    uniforms: { u_size: [S, S], u_arc: [p.start, p.sweep, p.radius, p.width], u_level: [0], u_color: T.color(p.color), u_track: T.color(p.track) },
+                    uniforms: { u_size: [S, S], u_arc: [p.start, p.sweep, p.radius, p.width], u_level: [0], u_color: T.color(p.color), u_track: T.color(p.track),
+                        u_seg: [Math.round(p.segments), p.gap] },
                     role: gaugeRole(p, env) });
             } else if (p.type === 'map') {
                 // the window: its edge fading into the background's colour there, a frame; filled until the map shows

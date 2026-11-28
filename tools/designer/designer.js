@@ -34,7 +34,7 @@
         align: 'Align', color: 'Colour', tight: 'Digits close together', w: 'Width', h: 'Height', track: 'Track', low: 'Warn below',
         lowColor: 'Below colour', high: 'Warn above', highColor: 'Above colour', top: 'Top', bottom: 'Bottom', glow: 'Glow',
         radius: 'Radius', width: 'Width', fade: 'Edge fade', fill: 'Without a map', frame: 'Frame', frameWidth: 'Frame width',
-        needleInner: 'Needle starts at', needleGlow: 'Needle glow',
+        needleInner: 'Needle starts at', needleGlow: 'Needle glow', segments: 'Segments (0: one band)', gap: 'Gap between segments',
     };
     const VALUE_NAMES = { speed: 'speed', rpm: 'engine speed', coolant: 'coolant °C', oil: 'oil °C', fuel: 'fuel %', fuelL: 'fuel litres',
         gear: 'gear', unit: 'speed unit', outside: 'outside °C', range: 'range', odometer: 'odometer', clock: 'clock', static: 'fixed text' };

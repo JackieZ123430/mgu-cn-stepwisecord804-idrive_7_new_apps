@@ -67,12 +67,15 @@ app is open.
 
 ![The Cockpit design with the phone's map between the dials](docs/cluster-cockpit.png)
 
+![The Cockpit Map design: the map large, small dials in the corners](docs/cluster-cockpit-map.png)
+
 | Classic | Track |
 |---|---|
 | ![The Classic design](docs/cluster-swc_cluster.png) | ![The Track design](docs/cluster-track.png) |
 
 *Built-in designs on the instrument cluster (1920 × 720), drawn on a computer by `tools/cluster_preview.js`
-with the app's own shaders: Cockpit (top, with a made-up map where the phone's map shows), Classic and Track.
+with the app's own shaders: Cockpit and Cockpit Map (top, with a made-up map where the phone's map shows),
+Classic and Track.
 The car's renderer may differ a little in colour.*
 
 Your own gauges on the instrument cluster of an iDrive 7 car, in designs you make yourself (see
@@ -140,16 +143,20 @@ yet.
 page of yours; share it from its page), or open `docs/designer.html` from this repository in a browser. It runs
 the app's own theme code and shaders, so what it shows is what the cluster draws.
 
-- **Start from** a built-in design (Classic, Cockpit, Track, Centre Minimal) or a blank one; give it a name.
+- **Start from** a built-in design (Classic, Cockpit, Cockpit Map, Track, Centre Minimal) or a blank one.
 - **Draws on** the whole cluster (over the factory gauges) or the map window only (1088 × 480 in the middle,
   the factory dials stay; the cluster needs the map view).
 - **Pieces:** dials (speed, engine speed, coolant, oil or fuel: scale, angles, colours, ticks, numbers, red zone,
   needle with glow and a start ring, cap), readouts (speed, engine speed, gear, unit, temperatures, outside
-  temperature, fuel, range, odometer, clock, or your own text), bars, arc gauges, and a map window. Click a
+  temperature, fuel, range, odometer, clock, or your own text), bars, arc gauges (one band or segments), and a
+  map window. Click a
   piece to change it; drag to move, arrow keys nudge; later pieces draw on top.
-- **Cockpit** is in the style of a virtual cockpit: two large dials with thin red glowing needles and digital
-  speed and gear in their centres, the map between them, arc gauges for coolant and fuel, and outside
-  temperature, clock and odometer below. (In the style only: no carmaker's name, logo or typeface.)
+- **Cockpit** and **Cockpit Map** follow the conventions of a virtual cockpit's classic and map views: black
+  scales, white numerals and thin red glowing needles; the rev counter on the left (gear in its centre), the
+  speedometer on the right (digital speed in its centre); segmented coolant and fuel gauges on the bottom edges;
+  outside temperature, time and mileage along the bottom; the phone's map between the dials, or large behind
+  smaller dials. They are drawn by this app's own shaders and font: no carmaker's name, logo, typeface or
+  artwork.
 - **Pretend car:** sliders for the values, the unit and scales, *Map running* (a made-up map in the window),
   and a demo drive.
 - It tells you what it had to fix, and keeps you within cluster-render's limits (24 pieces, 60 layers).
