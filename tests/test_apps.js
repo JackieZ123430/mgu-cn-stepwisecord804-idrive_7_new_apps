@@ -4,7 +4,7 @@
  * Checks every app in apps/ (not the kit's own apps: their tests are in kit/tools/test_*.js).
  *
  *   node tests/test_apps.js              # every app
- *   node tests/test_apps.js swc_starter  # just one
+ *   node tests/test_apps.js swc_flex     # just one
  *
  * Per app:
  *   1. app.json: the fields the build and the MGU Store need, the id matches its folder and has

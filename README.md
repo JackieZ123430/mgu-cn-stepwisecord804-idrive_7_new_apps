@@ -6,7 +6,6 @@ Apps for the BMW iDrive 7 head unit (MGU), meant to be installed through the
 | App | Id | Status |
 |---|---|---|
 | [Flex Fuel](#flex-fuel) | `swc_flex` | ethanol content (E%) from a flex fuel kit, fill-up planner, history. Runs in the emulator; **not run on a car yet** |
-| Starter Gauge | `swc_starter` | template: rpm dial, speed, peak rpm. Runs in the emulator; not run on a car yet |
 
 The app kit in `kit/` and the install scripts in `deploy/` are copied from
 [cauliflowermossgrape/idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps);
@@ -137,16 +136,16 @@ Explore them with `kit/tools/sigdoc.py` against your unit's catalog
 You need only Python 3.6+ and Node.js 14+; no npm packages, no Docker.
 
 ```sh
-node kit/tools/emu.js swc_starter                       # live emulator -> http://localhost:8077
-python3 kit/tools/build.py swc_starter --preview-only   # offline build, no SDK (not installable)
-node kit/tools/preview.js dist/swc_starter out wait=8 render                       # a PNG of the screen
-node kit/tools/preview.js dist/swc_starter out wait=6 render --set theme=ice       # ...with a setting
+node kit/tools/emu.js swc_flex                       # live emulator -> http://localhost:8077
+python3 kit/tools/build.py swc_flex --preview-only   # offline build, no SDK (not installable)
+node kit/tools/preview.js dist/swc_flex out wait=8 render                       # a PNG of the screen
+node kit/tools/preview.js dist/swc_flex out wait=6 render --set theme=ice       # ...with a setting
 
 # with oap-sdk extracted from your car:
 scp root@<unit>:'/usr/lib/oap-mainapp/preinstalled_apps/x_call@*.tgz' .
 mkdir x_call && tar xzf x_call@*.tgz -C x_call
 node kit/tools/extract_sdk.js x_call/javascript/app.js  # writes ./oap-sdk/
-python3 kit/tools/build.py swc_starter                  # -> dist/swc_starter@0.1.0.mgu
+python3 kit/tools/build.py swc_flex                     # -> dist/swc_flex@<version>.mgu
 ```
 
 In the emulator: mouse = touch, the wheel or `[` `]` turns the knob, `Enter` presses it, the
@@ -166,7 +165,7 @@ kit files it uses shows up as an update. Also install `idrive7-renderd`
 ## Tests
 
 ```sh
-node tests/test_apps.js               # every app in apps/ (or name one: node tests/test_apps.js swc_starter)
+node tests/test_apps.js               # every app in apps/ (or name one: node tests/test_apps.js swc_flex)
 node tests/test_flex.js               # Flex Fuel's logic against a fake DME, the fill-up maths, the history
 ```
 
@@ -184,7 +183,9 @@ here with "Cannot find module 'apps/...'". That's expected.
 ## Next steps
 
 1. **Try Flex Fuel on the car** (ignition on) and check its Source page.
-2. **A new app**: copy `apps/swc_starter/` to `apps/swc_<name>/`, then give it a new `id`, `title`,
+2. **A new app**: a folder `apps/swc_<name>/` with `app.json` and `main.js` (section 6 of the
+   [kit's README](https://github.com/cauliflowermossgrape/idrive7-apps#6-writing-your-own-app) has a
+   minimal example), a new `id`, `title`,
    `loggingId` (`OAN3`, ...) and its own `icon.png` (`node kit/tools/make_icon.js <glyph> apps/<id>/icon.png`:
    the car's build doesn't download the icon tool).
 3. **Extract `oap-sdk` from your car** and build an installable package, or add this repository
