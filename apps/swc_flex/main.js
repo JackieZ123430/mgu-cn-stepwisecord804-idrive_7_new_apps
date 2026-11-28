@@ -7,7 +7,8 @@
  *   Ethanol   E% big, on a 0-100 bar with E10 / E30 / E50 / E85 marked; the target; the fuel in the tank; the
  *             last 24 hours
  *   Fill-up   how much E85 and pump fuel (93, ...) take a full tank to the target, from the E% measured now and
- *             the fuel in the tank, in litres or US gallons (setting)
+ *             the fuel in the tank, in litres or US gallons (setting). The tank's size: set by hand, or (Auto)
+ *             learned from the fuel level the car reports after a fill-up (tank.js: the car reports no size)
  *   History   E% over the last days (setting), lowest, highest
  *   Source    what each way of reading E% answered (DME identifier 550D, OBD-II PID 52), raw bytes included:
  *             which one a tune fills differs, so this page says which works on this car
@@ -28,6 +29,7 @@ const { ReadOnlyDiag } = require('./kit/readonly-diag');
 const { SOURCES, DME, EthanolReader, byKey } = require('./ethanol');
 const { plan, unitOf, toUnit, toLitres } = require('./blend');
 const { History } = require('./history');
+const { TankLearner } = require('./tank');
 
 const W = 1600, H = 520;
 const TABS = ['Ethanol', 'Fill-up', 'History', 'Source'];
@@ -52,8 +54,12 @@ mgu.run({
         const num = (k, d) => (isNum(Number(settings.get(k))) ? Number(settings.get(k)) : d);
         /* ---------- volumes: kept in litres (as the car sends them), shown in the unit set ---------- */
         const unit = () => unitOf(settings.get('volumeUnit'));
-        /** the tank's size in litres, from the setting of the unit in use */
-        const tankSize = () => (unit().key === 'gal' ? toLitres(num('tankSizeGal', 15.9), unit()) : num('tankSize', 60));
+        /** the tank's size set by hand, in litres (the setting of the unit in use) */
+        const tankSet = () => (unit().key === 'gal' ? toLitres(num('tankSizeGal', 15.9), unit()) : num('tankSize', 60));
+        /** where the size comes from: 'learned' (Auto, learned), 'waiting' (Auto, not learned yet: the setting), 'set' */
+        const tankSource = () => (settings.get('tankMode') === 'manual' ? 'set' : learner.size() ? 'learned' : 'waiting');
+        /** the tank's size in litres */
+        const tankSize = () => (tankSource() === 'learned' ? learner.size() : tankSet());
         /** litres as the unit's number, with its decimals ("15.9", "60") */
         const vol = (l) => toUnit(l, unit()).toFixed(unit().dec);
         const pumpName = () => PUMP_NAMES[settings.get('pumpName')] || PUMP_NAMES.pump;
@@ -71,6 +77,7 @@ mgu.run({
         const reader = new EthanolReader(read, { prefer: () => settings.get('source') || 'auto' });
 
         const history = new History(path.join(ctx.dataDir, 'ethanol-history.json'), { log }).load();
+        const learner = new TankLearner(path.join(ctx.dataDir, 'tank.json'), { log }).load();
 
         /* ---------- demo: no diagnostic link (the emulator), or asked for ---------- */
         const t0 = Date.now();
@@ -97,9 +104,13 @@ mgu.run({
         ctx.signals.watch('de.bmw.infotainment.KombiIF', '1', {
             statusRangeTankStatus: (v) => {
                 const l = v && Number(v.fluidLevelFuelTank);
-                if (isNum(l) && l > 0 && l < 255) { tankLive = l; tankT = Date.now(); }
+                if (isNum(l) && l > 0 && l < 255) {
+                    tankLive = l; tankT = Date.now();
+                    if (learner.feed(l, tankT)) redraw();
+                }
             },
-        }, log).then((s) => log.info('tank level ' + (s.error ? 'not available: ' + s.error : 'subscribed')));
+            // (also read every 10 s: a level that doesn't change may not be sent again, and learning needs it held)
+        }, log, { pollMs: 10000 }).then((s) => log.info('tank level ' + (s.error ? 'not available: ' + s.error : 'subscribed')));
         const tankNow = () => {
             const tank = tankSize();
             if (demo()) return { l: 24, live: true, demo: true };
@@ -218,7 +229,8 @@ mgu.run({
                 if (plus) G.button(cv, t, 666, y + 4, 64, 52, '+', plus, { key: key + '+' });
             };
             G.panel(cv, t, 24, G.TOP, 744, bottom - G.TOP - 8, 'The tank now');
-            const of = ', of ' + vol(size) + ' ' + u.name;
+            const src = tankSource();
+            const of = ', of ' + vol(size) + ' ' + u.name + (src === 'learned' ? ' (learned)' : '');
             const stepL = toLitres(u.step, u);
             row(G.TOP + 50, 'Fuel in the tank', vol(tank.l), u.name, (tank.demo ? 'sample data' : tank.live ? 'from the car' : 'set by hand (the car sent none)') + of,
                 tank.live ? null : () => { handL = Math.max(0, tank.l - stepL); return render(); },
@@ -227,7 +239,13 @@ mgu.run({
                 r ? null : step('manualE', -5, 0, 100, 10), r ? null : step('manualE', 5, 0, 100, 10), 'fill-e');
             row(G.TOP + 230, 'Target', target, '%', 'E' + target + ' = ' + target + ' % ethanol, with a full tank', step('target', -5, 0, 100, 30), step('target', 5, 0, 100, 30), 'fill-target');
             row(G.TOP + 320, 'E85 at the station', e85, '%', 'often 70 - 85 %, less in winter: see the pump\'s label', step('e85Share', -5, 50, 85, 85), step('e85Share', 5, 50, 85, 85), 'fill-e85');
-            cv.text(pn + ': ' + pump + ' % ethanol, tank ' + vol(size) + ' ' + u.name + ' (Settings)', 44, G.TOP + 436, 18, t.dim);
+            cv.text(pn + ': ' + pump + ' % ethanol (Settings)', 44, G.TOP + 418, 18, t.dim);
+            const tankText = 'Tank ' + vol(size) + ' ' + u.name + (src === 'learned' ? ', learned from the car'
+                : src === 'set' ? ', set in Settings' : ', from Settings until learned: open the app after filling up');
+            cv.text(tankText, 44, G.TOP + 444, 18, src === 'waiting' ? t.warn : t.dim);
+            if (src === 'learned') {
+                G.button(cv, t, 620, G.TOP + 406, 128, 48, 'Relearn', () => { learner.forget(); return render(); }, { key: 'tank-forget', confirm: true });
+            }
 
             G.panel(cv, t, 784, G.TOP, 792, bottom - G.TOP - 8, 'To fill up' + (res.room > 0 ? ' (' + res.room.toFixed(u.dec) + ' ' + u.name + ')' : ''));
             if (res.room <= 0) { cv.text(res.why || 'the tank is full', 808, G.TOP + 120, 28, t.dim, { font: 'bold' }); return; }

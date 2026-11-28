@@ -11,6 +11,7 @@ const APP = path.join(__dirname, '..', 'apps', 'swc_flex');
 const { SOURCES, decode, EthanolReader, byKey } = require(path.join(APP, 'ethanol'));
 const { plan, unitOf, toUnit, toLitres } = require(path.join(APP, 'blend'));
 const { History, MAX_GAP } = require(path.join(APP, 'history'));
+const { TankLearner, HOLD_MS } = require(path.join(APP, 'tank'));
 
 let failures = 0;
 const tests = [];
@@ -181,6 +182,67 @@ test('history: saved and loaded again; a broken file starts afresh', () => {
     eq(new History('h.json', { fs }).load().points, [[1e12, 30], [1e12 + 1000, 45]]);
     fs.files['h.json'] = '{nope';
     eq(new History('h.json', { fs }).load().points, []);
+});
+
+/* ---------- tank size ---------- */
+/** feed a level held for a while (readings every 10 s, as the app polls), from time at; returns the time after */
+function hold(t, l, at, ms) { for (let x = 0; x <= (ms || HOLD_MS + 10000); x += 10000) t.feed(l, at + x); return at + (ms || HOLD_MS + 10000) + 10000; }
+test('tank: a fill-up held 20 s is learned as the size', () => {
+    const t = new TankLearner('t.json', { fs: memFs() }).load();
+    let at = 1e12;
+    at = hold(t, 14, at);
+    eq(t.size(), null, 'a part-full tank alone: not learned (the setting is used)');
+    at = hold(t, 59, at);
+    eq(t.size(), 59, 'after 14 -> 59 l');
+});
+test('tank: opening the app with a part-full tank never sets the size', () => {
+    const t = new TankLearner('t.json', { fs: memFs() }).load();
+    let at = 1e12;
+    at = hold(t, 40, at); at = hold(t, 38, at); at = hold(t, 35, at);
+    eq([t.size(), t.state().maxL], [null, 40], 'only a lower bound');
+});
+test('tank: sloshing and single readings don\'t count', () => {
+    const t = new TankLearner('t.json', { fs: memFs() }).load();
+    let at = 1e12;
+    at = hold(t, 20, at);
+    t.feed(60, at); t.feed(20, at + 5000); t.feed(61, at + 10000);      // jumps, never held
+    eq(t.size(), null);
+    at = hold(t, 50, at + 20000, 10000);                                   // held only 10 s
+    eq(t.size(), null);
+    at = hold(t, 50.5, at); t.feed(51.4, at); t.feed(50.2, at + 10000);   // within 1.5 l: one held level
+    eq(t.size(), 50);
+});
+test('tank: a partial fill-up first, a full one later raises it; never lowers', () => {
+    const t = new TankLearner('t.json', { fs: memFs() }).load();
+    let at = 1e12;
+    at = hold(t, 15, at); at = hold(t, 40, at);
+    eq(t.size(), 40, 'partial: too small, the best known');
+    at = hold(t, 30, at); at = hold(t, 59, at);
+    eq(t.size(), 59);
+    at = hold(t, 20, at); at = hold(t, 45, at);
+    eq(t.size(), 59, 'a later partial fill-up keeps it');
+});
+test('tank: kept across restarts, also a fill-up while the app wasn\'t running', () => {
+    const fs = memFs();
+    let t = new TankLearner('t.json', { fs }).load(), at = 1e12;
+    at = hold(t, 12, at);
+    t = new TankLearner('t.json', { fs }).load();          // restart: filled up meanwhile
+    at = hold(t, 58, at + 3600e3);
+    eq(t.size(), 58);
+    eq(new TankLearner('t.json', { fs }).load().size(), 58, 'loaded again');
+});
+test('tank: forget() learns again; nonsense levels ignored', () => {
+    const t = new TankLearner('t.json', { fs: memFs() }).load();
+    let at = 1e12;
+    at = hold(t, 10, at); at = hold(t, 59, at);
+    t.forget();
+    eq(t.size(), null);
+    at = hold(t, 20, at); at = hold(t, 68, at);
+    eq(t.size(), 68, 'the next fill-up');
+    [0, -3, 255, NaN, 'x'].forEach((v) => eq(t.feed(v, at), false));
+    const small = new TankLearner('t.json', { fs: memFs() }).load();
+    at = hold(small, 2, at); at = hold(small, 12, at);
+    eq(small.size(), null, 'a 12 l tank isn\'t believed');
 });
 
 (async () => {

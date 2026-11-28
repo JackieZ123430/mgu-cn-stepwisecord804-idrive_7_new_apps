@@ -27,7 +27,14 @@ kit such as bootmod3's. Four pages:
   blend with a full tank. It works from the E% measured now, the fuel in the tank (from the car, or
   set with +/- when the car doesn't send it) and your tank size, and accounts for the ethanol in your
   station's E85 (often 70-85 %) and in the pump fuel (E10). Also what E85 only or pump fuel only would
-  give. **Litres or US gallons** (setting *Volume unit*; the tank size is then set in that unit).
+  give. **Litres or US gallons** (setting *Volume unit*).
+- **Tank size: Auto or set by hand** (setting *Fuel tank size*). The car doesn't report its tank's
+  size, so *Auto* learns it from the fuel level the car reports: after a fill-up (the level held 20 s,
+  8 l or more above the level before), the tank holds at least that much. Fill up to full once with
+  the ignition on and the app running (open it after filling up). A partial fill-up gives a size too
+  small at first, and the next fuller one raises it; it never goes down. Until then, and in *Set by
+  hand*, the size set in Settings is used (in your unit; BMW sizes marked). *Relearn* on the Fill-up
+  page starts again.
 
 ![The Fill-up page in US gallons, with 93 octane](docs/emulator-swc_flex-fillup-gal.png)
 - **History:** E% over the last 1 to 365 days (setting), lowest and highest.
