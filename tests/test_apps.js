@@ -113,7 +113,9 @@ ids.forEach((id) => {
             { cwd: ROOT, encoding: 'utf8', timeout: 60000 });
         const text = (r.stdout || '') + (r.stderr || '');
         assert(r.status === 0, 'preview exited with ' + (r.error ? r.error.message : r.status) + ':\n' + text);
-        assert(!/\b(\w*Error|Unhandled\w*):/.test(text), 'an error while running:\n' + text);
+        // (the stubbed head unit answers what it doesn't have with "Error: preview": not the app's error)
+        const errors = text.split('\n').filter((l) => /\b\w*Error\b|Unhandled|Uncaught/.test(l) && !/Error: preview\b/.test(l));
+        assert(!errors.length, 'an error while running:\n' + text);
         const pngs = fs.existsSync(out) ? fs.readdirSync(out).filter((f) => /\.png$/.test(f)) : [];
         assert(pngs.length, 'no frame drawn:\n' + text);
     });

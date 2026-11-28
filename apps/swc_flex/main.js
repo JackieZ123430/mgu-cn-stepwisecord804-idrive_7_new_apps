@@ -1,0 +1,322 @@
+'use strict';
+// SPDX-License-Identifier: GPL-3.0-or-later
+/**
+ * Flex Fuel - the ethanol content of the fuel (E%), as the engine unit (DME) reports it from a flex fuel kit's
+ * sensor (bootmod3's, or any kit that feeds the DME).
+ *
+ *   Ethanol   E% big, on a 0-100 bar with E10 / E30 / E50 / E85 marked; the target; the fuel in the tank; the
+ *             last 24 hours
+ *   Fill-up   how many litres of E85 and of pump fuel take a full tank to the target, from the E% measured now
+ *   History   E% over the last days (setting), lowest, highest
+ *   Source    what each way of reading E% answered (DME identifier 550D, OBD-II PID 52), raw bytes included:
+ *             which one a tune fills differs, so this page says which works on this car
+ *
+ * READ ONLY. It talks to the DME through kit/readonly-diag.js, which refuses everything but reading requests
+ * (22 ReadDataByIdentifier, 01 OBD current data) before they leave the head unit: no writes, no sessions, no
+ * memory access. It reads only while its screen is shown, every few seconds (setting), and stops at once when
+ * Stop all (kit/panic.js) is pressed. Close the app while flashing the DME (any diagnostic traffic during a
+ * flash is best avoided).
+ *
+ * Demo: without a diagnostic link (the emulator) it shows sample data, marked DEMO (setting "demo").
+ */
+const path = require('path');
+const mgu = require('./kit/mgu');
+const G = require('./kit/gauges');
+const { withAlpha } = require('./kit/canvas');
+const { ReadOnlyDiag } = require('./kit/readonly-diag');
+const { SOURCES, DME, EthanolReader, byKey } = require('./ethanol');
+const { plan } = require('./blend');
+const { History } = require('./history');
+
+const W = 1600, H = 520;
+const TABS = ['Ethanol', 'Fill-up', 'History', 'Source'];
+const PG_E = 0, PG_FILL = 1, PG_HIST = 2, PG_SRC = 3;
+const HOUR = 3600 * 1000, DAY = 24 * HOUR;
+const MARKS = [10, 30, 50, 85];
+const NRC = { 0x11: 'service not supported', 0x12: 'not supported', 0x13: 'wrong length', 0x22: 'conditions not correct',
+    0x31: 'not supported (out of range)', 0x33: 'access denied', 0x7F: 'not in this session' };
+
+const isNum = (x) => typeof x === 'number' && isFinite(x);
+function ago(ms) {
+    if (!isNum(ms)) return '';
+    const s = Math.max(0, Math.round(ms / 1000));
+    return s < 60 ? s + ' s ago' : s < 3600 ? Math.round(s / 60) + ' min ago' : Math.round(s / 3600) + ' h ago';
+}
+
+mgu.run({
+    async start(ctx) {
+        const { ui, settings, log } = ctx;
+        const num = (k, d) => (isNum(Number(settings.get(k))) ? Number(settings.get(k)) : d);
+
+        /* ---------- the diagnostic link (reading only) and the reader ---------- */
+        const link = new ReadOnlyDiag(ctx.signals, log);
+        link.init().then(() => log.info('diagnostic link ready'), (e) => log.warn('diagnostic link: ' + e));
+        const READ_MS = 1500;
+        // (a link that never answers, e.g. one still starting, counts as no answer after 3 x its timeout)
+        const read = (s) => Promise.race([
+            link.physical(DME, s.sid, s.data, READ_MS,
+                (r) => (r[0] === s.sid + 0x40 && r[1] === s.data[0]) || (r[0] === 0x7F && r[1] === s.sid)),
+            new Promise((res) => setTimeout(() => res(null), 3 * READ_MS)),
+        ]);
+        const reader = new EthanolReader(read, { prefer: () => settings.get('source') || 'auto' });
+
+        const history = new History(path.join(ctx.dataDir, 'ethanol-history.json'), { log }).load();
+
+        /* ---------- demo: no diagnostic link (the emulator), or asked for ---------- */
+        const t0 = Date.now();
+        const demo = () => {
+            const m = settings.get('demo');
+            if (m === 'on') return true;
+            if (m === 'off' || reader.current()) return false;
+            return Date.now() - t0 > 6000 && !link.available;
+        };
+        const demoValue = (at) => Math.round((48 + 4 * Math.sin(at / 90000) + 2 * Math.sin(at / 23000)) * 10) / 10;
+        const demoHistory = (from) => {
+            const pts = [], now = Date.now();
+            let e = 31;
+            for (let at = from; at <= now; at += HOUR) {
+                if ((at / DAY | 0) % 4 === 0 && at % DAY < HOUR) e = 25 + ((at / DAY | 0) * 37 % 45);   // a fill-up now and then
+                // the last day and a half: the live sample value, so the pages agree
+                pts.push([at, now - at < 36 * HOUR ? demoValue(at) : e + Math.sin(at / 7e6)]);
+            }
+            return pts;
+        };
+
+        /* ---------- the fuel in the tank (the cluster's, when the car sends it) ---------- */
+        let tankLive = null, tankT = 0, handL = null;
+        ctx.signals.watch('de.bmw.infotainment.KombiIF', '1', {
+            statusRangeTankStatus: (v) => {
+                const l = v && Number(v.fluidLevelFuelTank);
+                if (isNum(l) && l > 0 && l < 255) { tankLive = l; tankT = Date.now(); }
+            },
+        }, log).then((s) => log.info('tank level ' + (s.error ? 'not available: ' + s.error : 'subscribed')));
+        const tankNow = () => {
+            const tank = num('tankSize', 60);
+            if (demo()) return { l: 24, live: true, demo: true };
+            if (isNum(tankLive) && Date.now() - tankT < 120000) return { l: Math.min(tankLive, tank), live: true };
+            return { l: handL !== null ? handL : Math.round(tank / 4), live: false };
+        };
+
+        /* ---------- reading: only while the screen shows, and never during Stop all ---------- */
+        let shown = false, timer = null, panic = false, busy = false;
+        if (ctx.onPanic) ctx.onPanic((on) => { panic = !!on; if (panic) { link.cancel(); log.info('Stop all: not reading'); } });
+        async function tick() {
+            timer = null;
+            if (!shown || panic || busy) return;
+            busy = true;
+            try {
+                if (!demo()) {
+                    await reader.poll();
+                    const c = reader.current();
+                    if (c && c.at > Date.now() - 1000) history.add(c.value, c.at);
+                }
+            } catch (e) { log.warn('read: ' + (e && e.message || e)); }
+            busy = false;
+            redraw();
+            if (shown && !timer) timer = setTimeout(tick, num('interval', 5) * 1000);
+        }
+        function show(on) {
+            if (on === shown) return;
+            shown = on;
+            if (on) { if (!timer) timer = setTimeout(tick, 0); } else {
+                if (timer) { clearTimeout(timer); timer = null; }
+                link.cancel();
+                history.flush();
+            }
+        }
+        if (ui.onVisible) ui.onVisible((name, visible) => { if (name === 'MAIN') show(visible); });
+        settings.onChange((k) => {
+            if (k === 'source') reader.reprobe();
+            if (k === 'interval' && timer) { clearTimeout(timer); timer = setTimeout(tick, 0); }
+            redraw();
+        });
+        process.on('exit', () => history.flush());
+
+        /** The E% shown: { value, source, at, demo } or null. */
+        function reading() {
+            if (demo()) return { value: demoValue(Date.now()), source: 'DEMO', at: Date.now(), demo: true };
+            return reader.current();
+        }
+
+        /* ---------- Ethanol ---------- */
+        function drawEthanol(cv, t) {
+            const r = reading(), bottom = G.pageBottom(cv);
+            const p = G.panel(cv, t, 24, G.TOP, 760, bottom - G.TOP - 8, 'Ethanol content');
+            if (r) {
+                const v = r.value, cx = 404;
+                const n = String(Math.round(v)), wE = cv.textWidth('E', 64, { font: 'bold' }), wN = cv.textWidth(n, 150, { font: 'num' });
+                const x = cx - (wE + 10 + wN) / 2;
+                cv.text('E', x, 236, 64, t.dim, { font: 'bold' });
+                cv.text(n, x + wE + 10, 252, 150, t.text, { font: 'num' });
+                cv.text('% ethanol', cx, 292, 22, t.dim, { align: 'center', font: 'bold' });
+                G.bar(cv, t, 64, 322, 680, 60, { value: v, min: 0, max: 100, head: false, ticks: [0].concat(MARKS, [100]),
+                    labels: MARKS.map((m) => ({ value: m, text: 'E' + m })) });
+                const src = r.demo ? 'sample data (no diagnostic link)' : 'from ' + byKey(r.source).short;
+                cv.text(src + '  ·  ' + (r.demo ? 'live' : ago(Date.now() - r.at)), cx, p.y + p.h - 22, 20, t.dim, { align: 'center' });
+            } else {
+                const tried = SOURCES.some((s) => reader.results[s.key]);
+                cv.text(tried ? 'The DME reports no E%' : 'Reading the DME...', 404, 230, 34, tried ? t.warn : t.dim, { align: 'center', font: 'bold' });
+                if (tried) {
+                    cv.text('Neither identifier 550D nor OBD-II PID 52 answered with a value.', 404, 280, 20, t.dim, { align: 'center' });
+                    cv.text('Ignition on? The Source page shows what each one answered.', 404, 310, 20, t.dim, { align: 'center' });
+                }
+            }
+
+            // right: against the target, the tank, the last 24 hours
+            const q = G.panel(cv, t, 800, G.TOP, 776, bottom - G.TOP - 8, 'Your fuel');
+            const target = num('target', 30), tank = tankNow();
+            const line = (y, label, value, col) => {
+                cv.text(label, 824, y, 22, t.dim, { font: 'bold' });
+                cv.text(value, 1552, y, 26, col || t.text, { align: 'right', font: 'bold' });
+            };
+            if (r) {
+                const d = Math.round(r.value - target);
+                line(G.TOP + 84, 'Target E' + target, d === 0 ? 'on target' : Math.abs(d) + ' % ' + (d > 0 ? 'above' : 'below'), Math.abs(d) <= 3 ? t.ok || t.text : t.warn);
+            } else line(G.TOP + 84, 'Target E' + target, '--', t.dim);
+            line(G.TOP + 124, 'In the tank', Math.round(tank.l) + ' l of ' + num('tankSize', 60) + ' l' + (tank.live ? '' : ' (not from the car)'), tank.live ? t.text : t.dim);
+            const from = Date.now() - DAY;
+            const pts = (r && r.demo ? demoHistory(from) : history.since(from)).map((pt) => [(pt[0] - Date.now()) / HOUR, pt[1]]);
+            if (pts.length) {
+                const ys = pts.map((pt) => pt[1]);
+                line(G.TOP + 164, 'Last 24 hours', 'E' + Math.round(Math.min.apply(null, ys)) + ' to E' + Math.round(Math.max.apply(null, ys)));
+            } else line(G.TOP + 164, 'Last 24 hours', 'no readings yet', t.dim);
+            G.chart(cv, t, 816, G.TOP + 188, 744, q.y + q.h - G.TOP - 200, {
+                xMin: -24, xMax: 0, yMin: 0, yMax: 100, xStep: 6, yStep: 25,
+                xFmt: (v) => (v === 0 ? 'now' : -v + ' h'), yFmt: (v) => 'E' + v,
+                marks: [{ y: target, label: 'target', color: t.accent }],
+                series: [{ pts, color: t.accent, fill: 0.16, width: 2.5 }], empty: 'No readings in the last 24 hours',
+            });
+        }
+
+        /* ---------- Fill-up ---------- */
+        function drawFill(cv, t) {
+            const r = reading(), tank = tankNow(), size = num('tankSize', 60);
+            const nowE = r ? r.value : num('manualE', 10), target = num('target', 30);
+            const e85 = num('e85Share', 85), pump = num('pumpShare', 10);
+            const res = plan({ tank: size, nowL: tank.l, nowE, target, e85, pump });
+            const bottom = G.pageBottom(cv);
+            const step = (k, by, lo, hi, d) => () => { settings.set(k, Math.max(lo, Math.min(hi, num(k, d) + by))); return render(); };
+            const row = (y, label, value, unit, sub, minus, plus, key) => {
+                cv.text(label, 44, y + 30, 24, t.text, { font: 'bold' });
+                if (sub) cv.text(sub, 44, y + 56, 18, t.dim);
+                cv.text(unit, 572, y + 38, 26, t.dim, { align: 'right' });
+                cv.text(String(value), 536, y + 38, 40, t.text, { font: 'num', align: 'right' });
+                if (minus) G.button(cv, t, 590, y + 4, 64, 52, '-', minus, { key: key + '-' });
+                if (plus) G.button(cv, t, 666, y + 4, 64, 52, '+', plus, { key: key + '+' });
+            };
+            G.panel(cv, t, 24, G.TOP, 744, bottom - G.TOP - 8, 'The tank now');
+            row(G.TOP + 50, 'Fuel in the tank', Math.round(tank.l), 'l', tank.demo ? 'sample data, of ' + size + ' l' : tank.live ? 'from the car, of ' + size + ' l' : 'set by hand (the car sent none), of ' + size + ' l',
+                tank.live ? null : () => { handL = Math.max(0, tank.l - 5); return render(); },
+                tank.live ? null : () => { handL = Math.min(size, tank.l + 5); return render(); }, 'fill-l');
+            row(G.TOP + 140, 'Ethanol in it now', Math.round(nowE), '%', r ? (r.demo ? 'sample data' : 'measured, ' + byKey(r.source).short) : 'set by hand (no reading)',
+                r ? null : step('manualE', -5, 0, 100, 10), r ? null : step('manualE', 5, 0, 100, 10), 'fill-e');
+            row(G.TOP + 230, 'Target', target, '%', 'E30 = 30 % ethanol', step('target', -5, 0, 100, 30), step('target', 5, 0, 100, 30), 'fill-target');
+            row(G.TOP + 320, 'E85 at the station', e85, '%', 'often 70 - 85 %, less in winter: see the pump\'s label', step('e85Share', -5, 50, 85, 85), step('e85Share', 5, 50, 85, 85), 'fill-e85');
+            cv.text('Pump fuel: ' + pump + ' % ethanol, tank ' + size + ' l (Settings)', 44, G.TOP + 436, 18, t.dim);
+
+            G.panel(cv, t, 784, G.TOP, 792, bottom - G.TOP - 8, 'To fill up' + (res.room > 0 ? ' (' + Math.round(res.room) + ' l)' : ''));
+            if (res.room <= 0) { cv.text(res.why || 'the tank is full', 808, G.TOP + 120, 28, t.dim, { font: 'bold' }); return; }
+            cv.text('E85', 808, G.TOP + 100, 26, t.dim, { font: 'bold', spacing: 1.5 });
+            const w1 = cv.text(res.e85L.toFixed(1), 808, G.TOP + 186, 84, t.text, { font: 'num' });
+            cv.text('l', 818 + w1, G.TOP + 186, 32, t.dim);
+            cv.text('PUMP FUEL', 1180, G.TOP + 100, 26, t.dim, { font: 'bold', spacing: 1.5 });
+            const w2 = cv.text(res.pumpL.toFixed(1), 1180, G.TOP + 186, 84, t.text, { font: 'num' });
+            cv.text('l', 1190 + w2, G.TOP + 186, 32, t.dim);
+            cv.text('Ends at ' + res.result + ' % ethanol', 808, G.TOP + 250, 28, res.reachable ? t.text : t.warn, { font: 'bold' });
+            if (!res.reachable) cv.text(res.why, 808, G.TOP + 282, 20, t.warn);
+            cv.text('Put the E85 in first: it mixes as you fill the rest.', 808, G.TOP + 320, 18, t.dim);
+            cv.fillRect(808, G.TOP + 344, 744, 1, withAlpha(t.tick, 0.3));
+            cv.text('Full with E85 only', 808, G.TOP + 384, 22, t.dim, { font: 'bold' });
+            cv.text('E' + Math.round(res.e85Only), 1552, G.TOP + 384, 26, t.text, { align: 'right', font: 'bold' });
+            cv.text('Full with pump fuel only', 808, G.TOP + 422, 22, t.dim, { font: 'bold' });
+            cv.text('E' + Math.round(res.pumpOnly), 1552, G.TOP + 422, 26, t.text, { align: 'right', font: 'bold' });
+        }
+
+        /* ---------- History ---------- */
+        function drawHistory(cv, t) {
+            const days = num('historyDays', 30), from = Date.now() - days * DAY, r = reading(), target = num('target', 30);
+            const pts = (r && r.demo ? demoHistory(from) : history.since(from)).map((pt) => [(pt[0] - Date.now()) / DAY, pt[1]]);
+            const bottom = G.pageBottom(cv);
+            const p = G.panel(cv, t, 24, G.TOP, 1552, bottom - G.TOP - 8, 'Ethanol, last ' + (days === 1 ? '24 hours' : days + ' days') + (r && r.demo ? ' (sample data)' : ''));
+            if (pts.length) {
+                const ys = pts.map((pt) => pt[1]);
+                const stats = [['Lowest', 'E' + Math.round(Math.min.apply(null, ys))], ['Highest', 'E' + Math.round(Math.max.apply(null, ys))],
+                    ['Now', r ? 'E' + Math.round(r.value) : '--'], ['Readings', String(pts.length)]];
+                stats.forEach((s, i) => {
+                    const x = 48 + i * 300;
+                    cv.text(s[0].toUpperCase(), x, G.TOP + 76, 18, t.dim, { font: 'bold', spacing: 1.5 });
+                    cv.text(s[1], x, G.TOP + 112, 32, t.text, { font: 'bold' });
+                });
+            }
+            const xStep = days <= 1 ? 1 / 4 : days <= 7 ? 1 : days <= 30 ? 5 : days <= 90 ? 15 : 60;
+            G.chart(cv, t, 40, G.TOP + 130, 1520, p.y + p.h - G.TOP - 140, {
+                xMin: -days, xMax: 0, yMin: 0, yMax: 100, xStep, yStep: 25,
+                xFmt: (v) => (v === 0 ? 'now' : days <= 1 ? Math.round(-v * 24) + ' h' : Math.round(-v) + ' d'), yFmt: (v) => 'E' + v,
+                marks: [{ y: target, label: 'target E' + target, color: t.accent }],
+                series: [{ pts, color: t.accent, fill: 0.16, width: 2.5 }],
+                empty: 'No readings yet: they are kept while the app is open',
+            });
+        }
+
+        /* ---------- Source ---------- */
+        function drawSource(cv, t) {
+            const bottom = G.pageBottom(cv), p = G.panel(cv, t, 24, G.TOP, 1552, bottom - G.TOP - 8, 'Where E% comes from');
+            const linkText = link.available ? 'Diagnostic link ready' : link.error ? 'No diagnostic link: ' + link.error : 'Diagnostic link: waiting';
+            cv.text(linkText, 48, G.TOP + 76, 22, link.available ? t.text : t.warn, { font: 'bold', literal: true });
+            const using = reader.using ? byKey(reader.using).label : 'none yet';
+            cv.text('Using: ' + using + '  ·  setting: ' + (settings.get('source') === 'auto' ? 'Auto' : byKey(settings.get('source')).label), 48, G.TOP + 108, 20, t.dim);
+            G.button(cv, t, 1300, G.TOP + 52, 252, 56, 'Check again', () => { reader.reprobe(); link.wake(DME); if (timer) clearTimeout(timer); timer = setTimeout(tick, 0); return render(); }, { key: 'probe' });
+
+            SOURCES.forEach((s, i) => {
+                const y = G.TOP + 150 + i * 120, res = reader.results[s.key];
+                cv.fillRect(48, y - 18, 1504, 1, withAlpha(t.tick, 0.3));
+                cv.text(s.label, 48, y + 14, 26, t.text, { font: 'bold' });
+                const req = (s.sid < 16 ? '0' : '') + s.sid.toString(16).toUpperCase() + ' ' + s.data.map((b) => (b < 16 ? '0' : '') + b.toString(16).toUpperCase()).join(' ');
+                cv.text('asks the DME (0x12): ' + req, 48, y + 46, 18, t.dim, { literal: true });
+                let state = demo() ? 'not asked (demo data)' : 'not asked yet', col = t.dim;
+                if (res) {
+                    if (res.state === 'ok') { state = 'answers ' + res.value + ' %'; col = t.ok || t.text; }
+                    else if (res.state === 'refused') { state = 'refused: ' + (NRC[res.nrc] || 'NRC ' + res.nrc); col = t.warn; }
+                    else if (res.state === 'none') { state = 'no answer'; col = t.warn; }
+                    else { state = 'unexpected reply'; col = t.warn; }
+                }
+                cv.text(state, 1552, y + 14, 26, col, { align: 'right', font: 'bold' });
+                if (res) cv.text((res.raw ? 'reply ' + res.raw + '  ·  ' : '') + ago(Date.now() - res.at), 1552, y + 46, 18, t.dim, { align: 'right', literal: true });
+            });
+            const notes = [
+                'A flex fuel kit feeds the DME; which of these a tune fills differs. 0 % can also mean the DME has no sensor reading.',
+                'Ignition on: the DME doesn\'t answer while the car sleeps. Close the app while flashing the DME. Reading only: nothing is written.',
+            ];
+            notes.forEach((n, i) => cv.text(n, 48, p.y + p.h - 52 + i * 26, 18, t.dim));
+        }
+
+        /* ---------- frame ---------- */
+        let page = 0;
+        async function render() {
+            const t = ctx.theme();
+            const cv = ctx.canvas(W, H).clear(t.bg);
+            if (page === PG_E) drawEthanol(cv, t);
+            else if (page === PG_FILL) drawFill(cv, t);
+            else if (page === PG_HIST) drawHistory(cv, t);
+            else drawSource(cv, t);
+            G.frame(cv, t, TABS, page, [demo() && { text: 'DEMO' }]);
+            await ui.image('MAIN_GFX', cv);
+        }
+        function redraw() { if (shown) render().catch((e) => log.error('render', e)); }
+
+        let lastDraw = 0;
+        ctx.loop('MAIN', 4, () => {
+            show(true);
+            if (Date.now() - lastDraw < 1000) return Promise.resolve();      // the values change every few seconds
+            lastDraw = Date.now();
+            return render();
+        }, { maxFps: 10 });
+        ui.onClick('BTN_PAGE', () => { page = (page + 1) % TABS.length; return render(); });
+        ui.onClick('BTN_PROBE', () => { reader.reprobe(); link.wake(DME); if (timer) clearTimeout(timer); timer = setTimeout(tick, 0); });
+        ctx.onTab((i) => { page = i; return render(); });
+        if (ctx.onLayout) ctx.onLayout(redraw);
+        if (ui.isVisible && ui.isVisible('MAIN')) show(true);
+        await render();
+        log.info('Flex Fuel ready');
+    },
+});

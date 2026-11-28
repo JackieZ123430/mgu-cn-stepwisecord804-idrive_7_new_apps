@@ -5,15 +5,47 @@ Apps for the BMW iDrive 7 head unit (MGU), meant to be installed through the
 
 | App | Id | Status |
 |---|---|---|
+| [Flex Fuel](#flex-fuel) | `swc_flex` | ethanol content (E%) from a flex fuel kit, fill-up planner, history. Runs in the emulator; **not run on a car yet** |
 | Starter Gauge | `swc_starter` | template: rpm dial, speed, peak rpm. Runs in the emulator; not run on a car yet |
-
-![Starter Gauge in the live emulator](docs/emulator-swc_starter.png)
-
-*Starter Gauge in the live emulator (`node kit/tools/emu.js swc_starter`), on demo data.*
 
 The app kit in `kit/` and the install scripts in `deploy/` are copied from
 [cauliflowermossgrape/idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps);
 `kit/UPSTREAM` names the commit and lists the local changes. See [Licence](#licence).
+
+## Flex Fuel
+
+![Flex Fuel in the live emulator, on sample data](docs/emulator-swc_flex.png)
+
+*Flex Fuel in the live emulator, on sample data.*
+
+Shows your fuel's ethanol content (E%) as the engine unit (DME) reports it, for cars with a flex fuel
+kit such as bootmod3's. Four pages:
+
+- **Ethanol:** E% big, on a 0-100 bar (E10, E30, E50, E85 marked), against your target, the fuel in
+  the tank and the last 24 hours.
+- **Fill-up:** how many litres of E85 and of pump fuel take a full tank to your target, from the E%
+  measured now. Also what E85 only or pump fuel only would give.
+- **History:** E% over the last 1 to 365 days (setting), lowest and highest.
+- **Source:** what the DME answered to each way of asking, with the raw bytes.
+
+**Where E% comes from.** The kit's sensor feeds the DME, and the app asks the DME (address 0x12) in two
+standard ways:
+
+| Source | Request | Reply |
+|---|---|---|
+| BMW identifier `550D` ("Prozent Alkohol im Kraftstoff") | `22 55 0D` | `62 55 0D xx`: xx × 100 / 255 % |
+| OBD-II PID `52` (ethanol fuel %) | `01 52` | `41 52 xx`: xx × 100 / 255 % |
+
+Which of them a tune fills isn't documented, and it **hasn't been checked on a BM3 car yet**. *Auto*
+uses the first source that answers above 0 %. If neither works on your car, the Source page shows
+what each one answered: send that (or a photo) and support can be added. A BM3 value only kept in
+BM3's own memory can't be read this way.
+
+**Safety.** It only reads. Requests go through the kit's `readonly-diag.js`, which refuses anything
+but reading requests before they leave the head unit: no writes, no sessions, no memory access. It
+asks only while its screen is shown, every 5 s by default, and stops at once on *Stop all*.
+**Close the app while flashing the DME.** History is kept in the app's data folder only while the
+app is open.
 
 ---
 
@@ -119,6 +151,7 @@ preview (the local change in `kit/UPSTREAM`); upstream it needs the SDK.
 
 ```sh
 node tests/test_apps.js               # every app in apps/ (or name one: node tests/test_apps.js swc_starter)
+node tests/test_flex.js               # Flex Fuel's logic against a fake DME, the fill-up maths, the history
 ```
 
 For each app it checks `app.json` (id and prefix, a free `loggingId`, version, `mguHmi`, the
@@ -134,11 +167,12 @@ here with "Cannot find module 'apps/...'". That's expected.
 
 ## Next steps
 
-1. **Pick the first real app**: copy `apps/swc_starter/` to `apps/swc_<name>/`, then give it a
-   new `id`, `title` and `loggingId` (`OAN2`, ...).
-2. **Extract `oap-sdk` from your car** and build an installable package, or add this repository
+1. **Try Flex Fuel on the car** (ignition on) and check its Source page.
+2. **A new app**: copy `apps/swc_starter/` to `apps/swc_<name>/`, then give it a new `id`, `title`
+   and `loggingId` (`OAN3`, ...).
+3. **Extract `oap-sdk` from your car** and build an installable package, or add this repository
    as a Store source and let the car build it.
-3. **Updating the kit:** copy `kit/` and `deploy/` again from a newer upstream commit, then
+4. **Updating the kit:** copy `kit/` and `deploy/` again from a newer upstream commit, then
    apply the changes listed in `kit/UPSTREAM` again, and run the tests.
 
 ## Licence

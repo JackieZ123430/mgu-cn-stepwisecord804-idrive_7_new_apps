@@ -1,0 +1,165 @@
+'use strict';
+// SPDX-License-Identifier: GPL-3.0-or-later
+/**
+ * Flex Fuel's logic without a car: decoding the DME's replies, picking and polling a source with a fake DME,
+ * the fill-up arithmetic and the history's rules. Node 8 compatible.
+ *
+ *   node tests/test_flex.js
+ */
+const path = require('path');
+const APP = path.join(__dirname, '..', 'apps', 'swc_flex');
+const { SOURCES, decode, EthanolReader, byKey } = require(path.join(APP, 'ethanol'));
+const { plan } = require(path.join(APP, 'blend'));
+const { History, MAX_GAP } = require(path.join(APP, 'history'));
+
+let failures = 0;
+const tests = [];
+function test(name, fn) { tests.push([name, fn]); }
+function eq(a, b, msg) { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error((msg || 'expected') + ': ' + JSON.stringify(b) + ', got ' + JSON.stringify(a)); }
+function near(a, b, tol, msg) { if (!(Math.abs(a - b) <= tol)) throw new Error((msg || 'expected') + ' ~' + b + ', got ' + a); }
+
+const D550 = byKey('550D'), OBD = byKey('OBD52');
+
+/** A fake DME: answers per source key, counts the requests. A function answer gets the request count. */
+function fakeDme(answers) {
+    const asked = { '550D': 0, OBD52: 0 };
+    const read = (s) => {
+        asked[s.key]++;
+        const a = answers[s.key];
+        const v = typeof a === 'function' ? a(asked[s.key]) : a;
+        if (v instanceof Error) return Promise.reject(v);
+        return Promise.resolve(v === undefined ? null : v);
+    };
+    return { read, asked };
+}
+const ok550 = (x) => [0x62, 0x55, 0x0D, x];
+const okObd = (x) => [0x41, 0x52, x];
+
+/* ---------- decode ---------- */
+test('decode: 550D and OBD 52 scale x * 100 / 255', () => {
+    eq(decode(D550, ok550(0x80)).value, 50.2);
+    eq(decode(D550, ok550(0xFF)).value, 100);
+    eq(decode(D550, ok550(0)).value, 0);
+    eq(decode(OBD, okObd(217)).value, 85.1);
+    eq(decode(OBD, okObd(0x80)).raw, '41 52 80');
+});
+test('decode: refusals, no answer, wrong replies', () => {
+    eq(decode(D550, [0x7F, 0x22, 0x31]), { state: 'refused', nrc: 0x31, raw: '7F 22 31' });
+    eq(decode(D550, null).state, 'none');
+    eq(decode(D550, []).state, 'none');
+    eq(decode(D550, [0x62, 0x55, 0x0E, 0x10]).state, 'bad', 'another identifier');
+    eq(decode(D550, [0x62, 0x55, 0x0D]).state, 'bad', 'no data byte');
+    eq(decode(OBD, [0x41, 0x51, 0x01]).state, 'bad', 'another PID');
+});
+
+/* ---------- the reader ---------- */
+test('reader: probes both, auto uses the first that answers', async () => {
+    const dme = fakeDme({ '550D': ok550(120), OBD52: okObd(120) });
+    const r = new EthanolReader(dme.read, { prefer: () => 'auto' });
+    eq(await r.poll(), '550D');
+    eq(dme.asked, { '550D': 1, OBD52: 1 }, 'probe asks each once');
+    near(r.current().value, 47.1, 0.05);
+    await r.poll(); await r.poll();
+    eq(dme.asked, { '550D': 3, OBD52: 1 }, 'then only the one in use');
+});
+test('reader: auto prefers a source above 0 % (a DME without a sensor reading may answer 0)', async () => {
+    const dme = fakeDme({ '550D': ok550(0), OBD52: okObd(110) });
+    const r = new EthanolReader(dme.read, { prefer: () => 'auto' });
+    eq(await r.poll(), 'OBD52');
+    near(r.current().value, 43.1, 0.05);
+});
+test('reader: only 0 % anywhere is still shown (it may be true)', async () => {
+    const r = new EthanolReader(fakeDme({ '550D': [0x7F, 0x22, 0x31], OBD52: okObd(0) }).read, { prefer: () => 'auto' });
+    eq(await r.poll(), 'OBD52');
+    eq(r.current().value, 0);
+    eq(r.results['550D'].state, 'refused');
+});
+test('reader: nothing answers -> no source, no reading, results say why', async () => {
+    const r = new EthanolReader(fakeDme({ '550D': [0x7F, 0x22, 0x31], OBD52: new Error('link down') }).read, { prefer: () => 'auto' });
+    eq(await r.poll(), null);
+    eq(r.current(), null);
+    eq(r.results.OBD52.state, 'none', 'a throwing link counts as no answer');
+});
+test('reader: a source asked for in the settings is used, or none', async () => {
+    let pref = 'OBD52';
+    const dme = fakeDme({ '550D': ok550(100), OBD52: [0x7F, 0x01, 0x12] });
+    const r = new EthanolReader(dme.read, { prefer: () => pref });
+    eq(await r.poll(), null, 'OBD 52 refuses: not silently swapped for 550D');
+    pref = '550D';
+    eq(await r.poll(), '550D', 'a changed setting probes again');
+});
+test('reader: 3 failures in a row -> probes again, and finds the other source', async () => {
+    const dme = fakeDme({ '550D': (n) => (n <= 1 ? ok550(100) : null), OBD52: okObd(90) });
+    const r = new EthanolReader(dme.read, { prefer: () => 'auto' });
+    eq(await r.poll(), '550D');
+    for (let i = 0; i < 3; i++) await r.poll();
+    eq(r.fails, 3);
+    near(r.current().value, 39.2, 0.05, 'the last good value stays');
+    await r.poll();
+    eq(r.using, 'OBD52');
+});
+test('reader: a request not sent (cancelled) is no news', async () => {
+    const r = new EthanolReader(() => Promise.resolve(undefined), { prefer: () => 'auto' });
+    await r.poll();
+    eq(r.results, {});
+});
+test('reader: reprobe() asks every source again', async () => {
+    const dme = fakeDme({ '550D': ok550(100), OBD52: okObd(100) });
+    const r = new EthanolReader(dme.read, { prefer: () => 'auto' });
+    await r.poll(); r.reprobe(); await r.poll();
+    eq(dme.asked, { '550D': 2, OBD52: 2 });
+});
+
+/* ---------- fill-up ---------- */
+test('plan: reaches the target (60 l tank, 24 l at E49 -> E30 with E85 and E10)', () => {
+    const p = plan({ tank: 60, nowL: 24, nowE: 49, target: 30, e85: 85, pump: 10 });
+    eq([p.room, p.e85L, p.pumpL, p.result, p.reachable], [36, 3.5, 32.5, 30, true]);
+    near((24 * 49 + p.e85L * 85 + p.pumpL * 10) / 60, 30, 0.1, 'the mix');
+    eq([p.e85Only, p.pumpOnly], [70.6, 25.6]);
+});
+test('plan: too much ethanol already / not enough room', () => {
+    const hi = plan({ tank: 60, nowL: 40, nowE: 80, target: 30, e85: 85, pump: 10 });
+    eq([hi.reachable, hi.e85L, hi.pumpL, hi.result], [false, 0, 20, 56.7]);
+    if (!/too much ethanol/.test(hi.why)) throw new Error(hi.why);
+    const lo = plan({ tank: 60, nowL: 50, nowE: 10, target: 85, e85: 85, pump: 10 });
+    eq([lo.reachable, lo.e85L, lo.pumpL], [false, 10, 0]);
+    if (!/not enough room/.test(lo.why)) throw new Error(lo.why);
+});
+test('plan: full tank, bad settings', () => {
+    eq(plan({ tank: 60, nowL: 60, nowE: 30, target: 30, e85: 85, pump: 10 }).why, 'the tank is full');
+    eq(plan({ tank: 60, nowL: 80, nowE: 30, target: 30, e85: 85, pump: 10 }).room, 0, 'more than the tank: full');
+    eq(plan({ tank: 0, nowL: 0, nowE: 0, target: 30, e85: 85, pump: 10 }).reachable, false);
+    eq(plan({ tank: 60, nowL: 10, nowE: 0, target: 30, e85: 10, pump: 10 }).reachable, false, 'E85 not above pump fuel');
+});
+
+/* ---------- history ---------- */
+function memFs() {
+    const files = {};
+    return { files, readFileSync: (f) => { if (!(f in files)) throw new Error('ENOENT'); return files[f]; }, writeFileSync: (f, d) => { files[f] = d; } };
+}
+test('history: keeps a change of 1 % or more, else one every 10 minutes', () => {
+    const fs = memFs(), h = new History('h.json', { fs, now: () => 0 }).load();
+    const T = 1e12;
+    eq(h.add(40, T), true, 'first');
+    eq(h.add(40.6, T + 5000), false, 'under 1 %');
+    eq(h.add(41.2, T + 10000), true, '1 % or more');
+    eq(h.add(41.2, T + 10000 + MAX_GAP), true, 'after 10 minutes');
+    eq(h.add(50, T), false, 'the clock went back');
+    eq(h.add(NaN, T + 2 * MAX_GAP), false, 'not a number');
+    eq(h.since(T + 5000).length, 2);
+});
+test('history: saved and loaded again; a broken file starts afresh', () => {
+    const fs = memFs(), h = new History('h.json', { fs }).load();
+    h.add(30, 1e12); h.add(45, 1e12 + 1000); h.flush();
+    eq(new History('h.json', { fs }).load().points, [[1e12, 30], [1e12 + 1000, 45]]);
+    fs.files['h.json'] = '{nope';
+    eq(new History('h.json', { fs }).load().points, []);
+});
+
+(async () => {
+    for (const [name, fn] of tests) {
+        try { await fn(); console.log('ok   ' + name); } catch (e) { failures++; console.log('FAIL ' + name + '\n     ' + (e && e.message || e)); }
+    }
+    console.log(failures ? '\n' + failures + ' failed' : '\nall passed');
+    process.exit(failures ? 1 : 0);
+})();
