@@ -6,7 +6,7 @@ Apps for the BMW iDrive 7 head unit (MGU), meant to be installed through the
 | App | Id | Status |
 |---|---|---|
 | [Flex Fuel](#flex-fuel) | `swc_flex` | ethanol content (E%) from a flex fuel kit, fill-up planner, history. Runs in the emulator; **not run on a car yet** |
-| [Cluster](#cluster) | `swc_cluster` | your own gauges on the whole instrument cluster, needles animated by the cluster and pointed ahead to keep up with the factory ones; a latency test. Previewed on a computer; **not run on a car yet** |
+| [Cluster](#cluster) | `swc_cluster` | your own gauges on the instrument cluster, in designs you make with the [Cluster designer](#designs); needles animated by the cluster and pointed ahead to keep up with the factory ones; a latency test. Previewed on a computer; **not run on a car yet** |
 
 The app kit in `kit/` and the install scripts in `deploy/` are copied from
 [cauliflowermossgrape/idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps);
@@ -65,13 +65,16 @@ app is open.
 
 ## Cluster
 
-![Cluster's layout, drawn on a computer with its own shaders](docs/cluster-swc_cluster.png)
+| Classic | Track |
+|---|---|
+| ![The Classic design](docs/cluster-swc_cluster.png) | ![The Track design](docs/cluster-track.png) |
 
-*The layout on the instrument cluster (1920 × 720), drawn on a computer by `tools/cluster_preview.js` with the
-app's own shaders: 120 km/h true (125 shown), 4200 rpm, D4. The car's renderer may differ a little in colour.*
+*Two of the built-in designs on the instrument cluster (1920 × 720), drawn on a computer by
+`tools/cluster_preview.js` with the app's own shaders. The car's renderer may differ a little in colour.*
 
-Your own speedometer and rev counter on the whole instrument cluster of an iDrive 7 car, with digital speed,
-gear, fuel and coolant in the middle. It draws through **cluster-render** (from the
+Your own gauges on the instrument cluster of an iDrive 7 car, in designs you make yourself (see
+[Designs](#designs)): dials, readouts and bars for speed, engine speed, gear, coolant, oil and fuel. It draws
+through **cluster-render** (from the
 [`robertnisipeanu/idrive-apps`](https://github.com/robertnisipeanu/idrive-apps) source in the MGU Store,
 installed with it). It is off until you press **Show on the cluster**, and the factory cluster comes back by
 itself when the car data stops, the app stops, or *Stop all* is pressed. Cluster-render draws over the factory
@@ -89,9 +92,10 @@ changes only 30 times a second. So:
 - **The needles point ahead.** While the value moves steadily (a pull, braking), the needle aims where it will
   be when the animation ends plus the **look-ahead** (50 ms by default). That makes up for the delay. Idle
   jitter isn't amplified, and the prediction is clamped.
-- **Little for the cluster's GPU to do.** 15 small shaders, one per piece; the dial faces and the digits are
-  pictures sent once (about 3 MB at the start); after that about 5 KB/s while driving (one small
-  message per needle per sample), well inside cluster-render's budget (2000 KB/s or more).
+- **Little for the cluster's GPU to do.** One small shader per piece, each with a fixed amount of work per
+  pixel: a whole dial (face, ticks, numbers, red zone) is one shader. The only picture is the glyph atlas,
+  sent once (0.6 MB); after that about 5 KB/s while driving (one small message per needle per sample), well
+  inside cluster-render's budget (2000 KB/s or more).
 
 **Tuning the look-ahead.** Set the cluster's centre area to the map view, then turn on **Latency test** on the
 Tuning page. It shows one rev counter, on the factory scale, in the map window between the factory dials. Film
@@ -104,18 +108,47 @@ and within ECE R39's limit (110 % + 4 km/h). Check it against the factory speedo
 *The true speed* in Settings if needed.
 
 **Settings:** unit (km/h or mph), speedometer scale (260 / 330 km/h, 160 / 200 mph), rev counter scale
-(6000-9000 rpm) and red zone, fuel tank size, look-ahead, needle drive, and the layout (whole cluster or
-latency test).
+(6000-9000 rpm) and red zone (used by dials set to *auto*), fuel tank size, look-ahead, needle drive, and the
+layout (the design chosen, or the latency test). The design is picked on the app's **Design** page.
+
+### Designs
+
+![The Cluster designer](docs/designer.png)
+
+**The Cluster designer** makes designs: [open it](https://claude.ai/artifact/FHgDoapEVKZUC5jGs4VdrK) (a private
+page of yours; share it from its page), or open `docs/designer.html` from this repository in a browser. It runs
+the app's own theme code and shaders, so what it shows is what the cluster draws.
+
+- **Start from** a built-in design (Classic, Track, Centre Minimal) or a blank one; give it a name.
+- **Draws on** the whole cluster (over the factory gauges) or the map window only (1088 × 480 in the middle,
+  the factory dials stay; the cluster needs the map view).
+- **Pieces:** dials (speed, engine speed, coolant, oil or fuel: scale, angles, colours, ticks, numbers, red zone,
+  needle, cap), readouts (speed, engine speed, gear, unit, temperatures, fuel, or your own text) and bars. Click
+  a piece to change it; drag to move, arrow keys nudge; later pieces draw on top.
+- **Pretend car:** sliders for the values, the unit and scales, and a demo drive.
+- It tells you what it had to fix, and keeps you within cluster-render's limits (24 pieces, 60 layers).
+
+**Putting a design on the car:** press **Copy** (or **Download .json**), then on GitHub open
+`apps/swc_cluster/themes/` on `main`, **Add file › Create new file**, name it `my-design.json` (letters,
+digits and dashes) and paste (or **Upload files**), and commit. Update Cluster in the MGU Store, and pick the
+design on the app's Design page. A design file is short JSON; `apps/swc_cluster/theme.js` lists every field,
+its default and its range. Anything wrong in a file is fixed when it's drawn (a bad colour gets the default, a
+number is clamped, an unknown piece is left out) and listed on the Design page; nothing in a file can stop the
+app.
 
 **Not tested on a car yet.** Checked on a computer only: the predictor and needles, when the layout shows and
-goes, cluster-render's limits (layers, assets, pixel memory) and the real cluster-render client against a fake
-service (`tests/test_cluster.js`), and the picture above. To check on the car: that it shows and goes as it
+goes, the theme checks, every built-in design against cluster-render's limits, the real cluster-render client
+against a fake service (`tests/test_cluster.js`), the designer in Chromium (`tools/test_designer.js`), and
+the pictures above. To check on the car: that it shows and goes as it
 should, the needles against the factory ones (latency test), the speedometer reading, and that the factory
 warnings stay on top.
 
-**Artwork.** `tools/make_cluster_art.js` draws the dial faces and digits (DejaVu Sans Bold) into
-`apps/swc_cluster/*.wad`; `tools/cluster_preview.js out.png [full|test] [rpm] [km/h] [gear] [fuel] [coolant]
-[setting=value ...]` draws the layout. Both need Playwright with Chromium (development only).
+**Development.** `tools/make_cluster_art.js` draws the glyph atlas (DejaVu Sans Bold) into
+`apps/swc_cluster/glyphs.wad`; `tools/cluster_preview.js out.png [full|test] [rpm] [km/h] [gear] [fuel]
+[coolant] [design=<id>] [setting=value ...]` draws a design; `tools/build_designer.js` builds
+`docs/designer.html` from `tools/designer/` and the app's code (run it after changing them: a test fails
+while it's out of date); `tools/test_designer.js` checks the designer in Chromium. The preview, art and
+designer tests need Playwright with Chromium (development only).
 
 ## How iDrive 7 apps work (from the reference repositories)
 
@@ -264,7 +297,7 @@ Copied parts keep their licences:
 
 - `apps/swc_cluster/cluster_render_client.js`: cluster-render's client by Robert Nisipeanu, copied unchanged,
   **MPL-2.0** (`LICENSES/MPL-2.0.txt`; `apps/swc_cluster/NOTICE` says where it's from).
-- Cluster's artwork is drawn with DejaVu Sans (Bitstream Vera licence), named in the same NOTICE.
+- Cluster's glyph atlas is drawn with DejaVu Sans (Bitstream Vera licence), named in the same NOTICE.
 
 Every app package carries `LICENSE` and `LICENSE.MIT`, because it contains the kit runtime.
 

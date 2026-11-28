@@ -1,0 +1,76 @@
+'use strict';
+// SPDX-License-Identifier: GPL-3.0-or-later
+/**
+ * test_designer.js - the designer page (docs/designer.html) in Chromium: it loads without errors, draws, selects and
+ * drags a piece, edits a field, switches designs, and what it saves is a theme file the app reads without problems.
+ * Development only (needs Playwright with Chromium).
+ *
+ *   node tools/test_designer.js [screenshot.png]
+ */
+const path = require('path');
+const { chromium } = require('playwright');
+const T = require('../apps/swc_cluster/theme');
+
+(async () => {
+    const errors = [];
+    const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+    const p = await b.newPage({ viewport: { width: 1600, height: 1000 } });
+    p.on('pageerror', (e) => errors.push(String(e)));
+    p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+    await p.goto('file://' + path.join(__dirname, '..', 'docs', 'designer.html'));
+    await p.waitForFunction(() => window.SwcDesigner && window.SwcDesigner.compiled);
+    await p.waitForTimeout(500);
+    const check = (c, msg) => { if (!c) throw new Error(msg); console.log('ok   ' + msg); };
+    check(!(await p.textContent('#glerror')), 'no WebGL error');
+    // the canvas isn't empty: some pixels are bright (dial ticks, numbers)
+    const bright = await p.evaluate(() => {
+        const c = document.getElementById('cluster'), g = c.getContext('webgl');
+        const px = new Uint8Array(c.width * c.height * 4);
+        g.readPixels(0, 0, c.width, c.height, g.RGBA, g.UNSIGNED_BYTE, px);
+        let n = 0; for (let i = 0; i < px.length; i += 4) if (px[i] > 200 && px[i + 1] > 200) n++;
+        return n;
+    });
+    check(bright > 5000, 'draws (' + bright + ' bright pixels)');
+    const pieces0 = await p.evaluate(() => window.SwcDesigner.raw.pieces.length);
+    check(pieces0 >= 5, 'the Classic design loaded: ' + pieces0 + ' pieces');
+    // click the rev counter (right dial centre 1530, 360 in cluster px), drag it 100 px left
+    const box = await p.locator('#cluster').boundingBox(), k = box.width / 1920;
+    await p.mouse.move(box.x + 1530 * k, box.y + 200 * k);
+    await p.mouse.down();
+    await p.mouse.move(box.x + 1430 * k, box.y + 200 * k, { steps: 5 });
+    await p.mouse.up();
+    const moved = await p.evaluate(() => window.SwcDesigner.raw.pieces[1]);
+    check(moved.value === 'rpm' && Math.abs(moved.x - 1430) <= 2, 'select and drag: the rev counter at x ' + moved.x);
+    check(await p.isVisible('#selbox'), 'the selection shows');
+    // edit a colour field of the selected dial
+    await p.evaluate(() => { const el = document.getElementById('f-needleColor'); el.value = '#00ff00'; el.dispatchEvent(new Event('input')); });
+    check((await p.evaluate(() => window.SwcDesigner.raw.pieces[1].needleColor)) === '#00ff00', 'edit: needle colour');
+    // saved text: a theme the app reads without problems, the edits in it
+    const saved = JSON.parse(await p.evaluate(() => window.SwcDesigner.exportText()));
+    const r = T.normalize(saved);
+    check(r.problems.length === 0, 'the saved file has no problems');
+    check(saved.pieces[1].needleColor === '#00ff00' && Math.abs(saved.pieces[1].x - 1430) <= 2, 'the saved file has the edits');
+    // switch to Track (accept the confirm), add a bar
+    await p.selectOption('#template', 'track');
+    await p.waitForTimeout(200);
+    check(await p.isVisible('#ask') && (await p.evaluate(() => window.SwcDesigner.raw.name)) === 'Classic', 'asks before replacing the design');
+    await p.click('#ask-yes');
+    await p.waitForTimeout(200);
+    check((await p.evaluate(() => window.SwcDesigner.raw.name)) === 'Track', 'start from Track');
+    await p.click('#add-bar');
+    check((await p.evaluate(() => window.SwcDesigner.raw.pieces.slice(-1)[0].type)) === 'bar', 'add a bar');
+    await p.selectOption('#template', 'centre-minimal');
+    await p.click('#ask-yes');
+    await p.waitForTimeout(300);
+    check((await p.evaluate(() => document.getElementById('cluster').width)) === 1088, 'a map-window design: 1088 px wide');
+    await p.selectOption('#template', 'classic');
+    await p.click('#ask-yes');
+    await p.waitForTimeout(300);
+    // Copy without clipboard rights: the text is shown to copy by hand
+    await p.click('#copy');
+    await p.waitForTimeout(300);
+    if (process.argv[2]) await p.screenshot({ path: process.argv[2] });
+    check(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
+    await b.close();
+    console.log('\nall passed');
+})().catch((e) => { console.error('FAIL ' + (e.message || e)); process.exit(1); });

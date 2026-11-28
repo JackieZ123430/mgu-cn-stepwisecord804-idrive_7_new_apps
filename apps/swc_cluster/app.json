@@ -1,8 +1,8 @@
 {
   "id": "swc_cluster",
   "title": "Cluster",
-  "description": "Your own gauges on the whole instrument cluster: speedometer and rev counter whose needles the cluster itself animates, pointed ahead to keep up with the factory ones; a latency test to tune it. Back to the factory cluster at any time",
-  "version": "0.1.0",
+  "description": "Your own gauges on the instrument cluster, in designs you make (the Cluster designer): needles the cluster itself animates, pointed ahead to keep up with the factory ones; a latency test to tune it. Back to the factory cluster at any time",
+  "version": "0.2.0",
   "vendor": "custom",
   "license": "GPL-3.0-or-later",
   "loggingId": "OAN3",
@@ -34,6 +34,7 @@
       "title": "Cluster",
       "buttons": [
         ["BTN_TOGGLE", "Show on the cluster / factory cluster"],
+        ["BTN_DESIGN", "Next design"],
         ["BTN_PAGE", "Next page"],
         ["BTN_SETTINGS", "Settings"]
       ]
@@ -41,8 +42,9 @@
   ],
   "settings": [
     {"key": "enabled", "label": "Show on the cluster", "type": "bool", "default": false},
+    {"key": "design", "label": "Design", "type": "object", "default": {}, "hidden": true},
     {"key": "clusterLayout", "label": "On the cluster", "type": "choice", "default": "full",
-     "options": [["full", "Whole cluster (speedometer, rev counter)"], ["test", "Latency test (a rev counter in the map window)"]]},
+     "options": [["full", "The design chosen"], ["test", "Latency test (a rev counter in the map window)"]]},
     {"key": "unit", "label": "Speed unit", "type": "choice", "default": "kmh", "options": [["kmh", "km/h"], ["mph", "mph"]]},
     {"key": "speedMaxKmh", "label": "Speedometer up to", "type": "number", "unit": "km/h", "default": 260, "steps": [260, 330],
      "when": {"unit": ["kmh"]}},

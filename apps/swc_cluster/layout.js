@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/**
+ * layout.js - a theme (theme.js) made into the layers cluster-render draws: their rects, shaders and uniforms, and
+ * what each needle, readout and bar shows. The car app (cluster.js) and the designer page (tools/designer) both use
+ * it, so the designer shows what the cluster will.
+ *
+ *   compile(theme, env) -> { target, size: [w, h], layers: [spec] }      theme: normalize()d
+ *     env: { unit: 'kmh' | 'mph', speedMax, tachMax, redline, tankSize }  (the app's settings)
+ *     spec: { shader: 'DIAL' | 'NEEDLE' | ..., klass, z, x, y, w, h, px?, py?, rotate?, uniforms, binds?, role?, piece? }
+ *       piece: the index of the theme piece it draws (the designer selects and drags by it)
+ *       role: { needle: value, min, max, start, sweep } | { text: value, cells, align, text } | { bar: value, ... }
+ *   valueOf(name, values)                  a dial's value (speed in the unit shown, rpm, coolant, oil, fuel %)
+ *   textCodes(role, values, env)           the glyph codes of a readout now (12 numbers)
+ *   barState(role, values) -> { level, color }
+ *   CHARS, ATLAS                            the glyph atlas (glyphs.wad, drawn by tools/make_cluster_art.js)
+ *
+ *   values: { speed (shown, in the unit), rpm, gear ('D4', 'P', ...), coolant, oil (°C), fuelL (l) }
+ */
+(function (root, factory) {
+    if (typeof module === 'object' && module.exports) module.exports = factory(require('./theme'));
+    else root.SwcLayout = factory(root.SwcTheme);
+}(this, function (T) {
+    'use strict';
+    const CHARS = ' 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-/%°.:×+';
+    const ATLAS = { cellW: 64, cellH: 96, cols: 32, rows: 3 };
+    const ASPECT = ATLAS.cellW / ATLAS.cellH;
+    const KLASS = 'content';
+    // how much of a glyph's cell a readout shows: digits close together; °, % and letters need more of it
+    const CROP = { speed: 0.72, rpm: 0.72, coolant: 0.85, oil: 0.85, fuel: 0.88, fuelL: 0.85, gear: 0.82, letters: 0.9 };
+
+    function codeOf(ch) { const i = CHARS.indexOf(ch); return i < 0 ? 0 : i; }
+
+    /** str as n glyph codes, aligned, then 0 (space) up to `lanes`. */
+    function codes(str, n, align, lanes) {
+        let s = Array.from(String(str == null ? '' : str)).slice(0, n);
+        const pad = n - s.length, sp = (k) => new Array(k + 1).join(' ').split('').slice(0, k);
+        if (align === 'right') s = sp(pad).concat(s);
+        else if (align === 'center') s = sp(Math.floor(pad / 2)).concat(s, sp(Math.ceil(pad / 2)));
+        else s = s.concat(sp(pad));
+        const out = s.map(codeOf);
+        while (out.length < (lanes || 12)) out.push(0);
+        return out;
+    }
+
+    /* A dial's scale: auto values from what it shows and the settings. */
+    function scale(p, env) {
+        const v = p.value, auto = (x, d) => (x === 'auto' ? d : x);
+        let max, major, minor, div;
+        if (v === 'speed') { max = auto(p.max, env.speedMax || 260); major = auto(p.major, max >= 300 ? 30 : 20); }
+        else if (v === 'rpm') { max = auto(p.max, env.tachMax || 8000); major = auto(p.major, 1000); }
+        else if (v === 'fuel') { max = auto(p.max, 100); major = auto(p.major, 25); }
+        else { max = auto(p.max, 150); major = auto(p.major, 50); }
+        minor = auto(p.minor, v === 'rpm' ? (max <= 8000 ? major / 4 : major / 2) : major % 30 === 0 ? major / 3 : major / 2);
+        div = auto(p.labelDiv, v === 'rpm' ? 1000 : 1);
+        const min = Math.min(p.min, max - 1e-6), span = max - min;
+        const step = major * Math.max(1, Math.ceil((span / major) / 15));          // at most 16 labels
+        return { min, max, span, major, minor, div, step, labels: Math.floor(span / step + 1e-6) + 1 };
+    }
+
+    function label(x) {
+        const r = Math.round(x * 10) / 10;
+        return (Math.abs(r - Math.round(r)) < 1e-9 ? String(Math.round(r)) : String(r)).slice(0, 3);
+    }
+
+    function caption(p, env, sc) {
+        if (p.caption !== 'auto') return p.caption;
+        return { speed: env.unit === 'mph' ? 'mph' : 'km/h', rpm: sc.div === 1000 ? '×1000 rpm' : 'rpm', coolant: '°C', oil: 'OIL °C', fuel: 'FUEL %' }[p.value] || '';
+    }
+
+    function textSpec(cx, cy, h, cells, crop, color, z, role) {
+        const w = Math.max(1, Math.round(h * ASPECT * crop * cells));
+        return { shader: 'TEXT', klass: KLASS, z, x: Math.round(cx - w / 2), y: Math.round(cy - h / 2), w, h: Math.round(h),
+            uniforms: { u_cells: [cells], u_crop: [crop], u_color: T.color(color), u_atlas: [ATLAS.cols, ATLAS.rows, ASPECT],
+                u_text: codes(role.text || '', cells, role.align || 'center') },
+            binds: { u_glyphs: 'glyphs' }, role };
+    }
+
+    function compile(theme, env) {
+        env = env || {};
+        const size = T.SIZES[theme.target] || T.SIZES.panel, layers = [];
+        const bg = theme.background;
+        layers.push({ shader: 'BACKGROUND', klass: 'ambient', z: 0, x: 0, y: 0, w: size[0], h: size[1],
+            uniforms: { u_top: T.color(bg.top), u_bottom: T.color(bg.bottom), u_glow: T.color(bg.glow) } });
+        theme.pieces.forEach((p, i) => {
+            const z = 1 + i * 4;
+            if (p.type === 'dial') {
+                const S = p.size, R = S / 2, sc = scale(p, env);
+                const labelCodes = [];
+                let longest = 1;
+                for (let k = 0; k < 16; k++) {
+                    const s = k < sc.labels ? label((sc.min + k * sc.step) / sc.div) : '';
+                    longest = Math.max(longest, s.length);
+                    codes(s, 3, 'left', 3).forEach((c) => labelCodes.push(c));
+                }
+                // auto: three-digit numbers (speed) smaller, so neighbours at the top don't touch
+                const labelSize = p.labelSize === 'auto' ? (longest >= 3 ? 0.058 : 0.075) : p.labelSize;
+                let red = p.red === 'redline' ? (p.value === 'rpm' ? env.redline : null) : p.red;
+                if (red === 'auto') red = null;
+                const redFrom = red ? (red - sc.min) / sc.span : 1;
+                layers.push({ shader: 'DIAL', klass: KLASS, z, x: Math.round(p.x - R), y: Math.round(p.y - R), w: S, h: S,
+                    uniforms: {
+                        u_size: [S, S], u_arc: [p.start, p.sweep, p.ringRadius, p.ringWidth],
+                        u_tick: [Math.min(400, Math.round(sc.span / sc.minor)), Math.max(1, Math.round(sc.major / sc.minor)), p.tickLength, p.minorLength],
+                        u_tickw: [p.tickWidth, p.minorWidth, p.tickOuter],
+                        u_lab: [p.labels ? sc.labels : 0, p.labelRadius, labelSize * 2, sc.step / sc.span], u_labx: [0.75],
+                        u_codes: labelCodes, u_red: [Math.max(0, Math.min(1, redFrom)), red ? 1 : 0, p.redInner, p.redOuter],
+                        u_face: T.color(p.face), u_ringc: T.color(p.ring), u_tickc: T.color(p.tickColor), u_minorc: T.color(p.minorColor),
+                        u_labc: T.color(p.labelColor), u_redc: T.color(p.redColor), u_atlas: [ATLAS.cols, ATLAS.rows, ASPECT],
+                    },
+                    binds: { u_glyphs: 'glyphs' } });
+                const cap = caption(p, env, sc);
+                if (cap) layers.push(textSpec(p.x, p.y + p.captionY * R, p.captionSize * S, Array.from(cap).length, CROP.letters, p.captionColor, z + 1,
+                    { text: 'static', cells: Array.from(cap).length, align: 'center', textValue: cap }));
+                const len = p.needleLength * R, tail = p.needleTail * R, w = p.needleWidth, h = Math.round(len + tail);
+                layers.push({ shader: 'NEEDLE', klass: KLASS, z: z + 2, x: Math.round(p.x - w / 2), y: Math.round(p.y - len), w, h,
+                    px: w / 2, py: Math.round(len), rotate: p.start,
+                    uniforms: { u_color: T.color(p.needleColor), u_shape: [p.needleTip, p.needleShine], u_size: [w, h], u_pivot: [Math.round(len)] },
+                    role: { needle: p.value, min: sc.min, max: sc.max, start: p.start, sweep: p.sweep } });
+                if (p.capSize > 0) {
+                    const c = Math.max(2, Math.round(p.capSize * S));
+                    layers.push({ shader: 'CAP', klass: KLASS, z: z + 3, x: Math.round(p.x - c / 2), y: Math.round(p.y - c / 2), w: c, h: c,
+                        uniforms: { u_color: T.color(p.capColor), u_rim: T.color(p.capRim), u_size: [c, c] } });
+                }
+            } else if (p.type === 'text') {
+                const crop = !p.tight ? CROP.letters : CROP[p.value] || CROP.letters;
+                layers.push(textSpec(p.x, p.y, p.height, p.cells, crop, p.color, z,
+                    { text: p.value, cells: p.cells, align: p.align, textValue: p.text }));
+            } else if (p.type === 'bar') {
+                const auto = (x, d) => (x === 'auto' ? d : x);
+                const R0 = { fuel: [0, 1, 0.12, null], coolant: [50, 130, 70, 118], oil: [50, 150, null, 135],
+                    rpm: [0, env.tachMax || 8000, null, env.redline || null], speed: [0, env.speedMax || 260, null, null] }[p.value];
+                layers.push({ shader: 'BAR', klass: KLASS, z, x: Math.round(p.x - p.w / 2), y: Math.round(p.y - p.h / 2), w: p.w, h: p.h,
+                    uniforms: { u_level: [0], u_color: T.color(p.color), u_track: T.color(p.track), u_size: [p.w, p.h] },
+                    role: { bar: p.value, min: auto(p.min, R0[0]), max: auto(p.max, R0[1]), low: auto(p.low, R0[2]), high: auto(p.high, R0[3]),
+                        color: T.color(p.color), lowColor: T.color(p.lowColor), highColor: T.color(p.highColor) } });
+            }
+        });
+        // which piece each layer draws: from its z (1 + 4 x the piece's index, + 0..3)
+        layers.forEach((l) => { if (l.klass !== 'ambient') l.piece = Math.floor((l.z - 1) / 4); });
+        // a static text's codes now (the others are set as values come)
+        layers.forEach((l) => { if (l.role && l.role.text === 'static') l.uniforms.u_text = codes(l.role.textValue, l.role.cells, l.role.align); });
+        return { target: theme.target, size, layers };
+    }
+
+    function valueOf(name, v) {
+        if (name === 'fuel') return v.fuel == null ? null : v.fuel * 100;
+        const x = v[name];
+        return typeof x === 'number' && isFinite(x) ? x : null;
+    }
+
+    function textCodes(role, v, env) {
+        const n = (x) => (typeof x === 'number' && isFinite(x));
+        let s;
+        switch (role.text) {
+            case 'static': s = role.textValue; break;
+            case 'speed': s = n(v.speed) ? String(Math.round(v.speed)) : '--'; break;
+            case 'rpm': s = n(v.rpm) ? String(Math.round(v.rpm / 10) * 10) : '--'; break;
+            case 'gear': s = v.gear || ''; break;
+            case 'unit': s = (env && env.unit === 'mph') ? 'mph' : 'km/h'; break;
+            case 'coolant': case 'oil': s = n(v[role.text]) ? Math.round(v[role.text]) + '°' : '--'; break;
+            case 'fuel': s = n(v.fuel) ? Math.round(v.fuel * 100) + '%' : '--'; break;
+            case 'fuelL': s = n(v.fuelL) ? Math.round(v.fuelL) + 'l' : '--'; break;
+            default: s = '';
+        }
+        return codes(s, role.cells, role.align);
+    }
+
+    function barState(role, v) {
+        const x = role.bar === 'fuel' ? v.fuel : v[role.bar];
+        if (typeof x !== 'number' || !isFinite(x)) return null;
+        const level = Math.max(0, Math.min(1, (x - role.min) / ((role.max - role.min) || 1)));
+        const color = role.low != null && x < role.low ? role.lowColor : role.high != null && x > role.high ? role.highColor : role.color;
+        return { level: Math.round(level * 200) / 200, color };
+    }
+
+    return { compile, codes, codeOf, valueOf, textCodes, barState, scale, CHARS, ATLAS };
+}));

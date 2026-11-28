@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "name": "Classic",
+  "target": "panel",
+  "background": { "top": "#030406", "bottom": "#0a0d14", "glow": "#16203380" },
+  "pieces": [
+    { "type": "dial", "value": "speed", "x": 390, "y": 360, "size": 600, "red": false },
+    { "type": "dial", "value": "rpm", "x": 1530, "y": 360, "size": 600, "red": "redline" },
+    { "type": "text", "value": "speed", "x": 960, "y": 245, "height": 150, "cells": 3, "align": "right", "color": "#ffffff" },
+    { "type": "text", "value": "unit", "x": 960, "y": 350, "height": 40, "cells": 4, "align": "center", "color": "#98a1b3", "tight": false },
+    { "type": "text", "value": "gear", "x": 960, "y": 450, "height": 110, "cells": 2, "align": "center", "color": "#ff5c1f" },
+    { "type": "text", "value": "static", "text": "FUEL", "x": 960, "y": 560, "height": 30, "cells": 4, "align": "center", "color": "#98a1b3", "tight": false },
+    { "type": "bar", "value": "fuel", "x": 960, "y": 590, "w": 400, "h": 16 },
+    { "type": "text", "value": "static", "text": "COOLANT", "x": 960, "y": 630, "height": 30, "cells": 7, "align": "center", "color": "#98a1b3", "tight": false },
+    { "type": "bar", "value": "coolant", "x": 960, "y": 660, "w": 400, "h": 16, "lowColor": "#5a9bff" }
+  ]
+}

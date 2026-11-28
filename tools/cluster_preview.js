@@ -6,6 +6,7 @@
  * with WebGL and the app's own GLSL ES 1.00 shaders (so a shader that doesn't compile fails here too).
  *
  *   node tools/cluster_preview.js out.png [full|test] [rpm] [km/h] [gear] [fuel l] [coolant C] [setting=value ...]
+ *     design=<id>   one of apps/swc_cluster/themes/<id>.json (default: classic)
  *
  * Not the car: the cluster's renderer (RAMSES) samples and blends much the same, but its colours, gamma and
  * anti-aliasing may differ. The needles are drawn where their animations end.
@@ -20,7 +21,7 @@ const args = process.argv.slice(2);
 const out = args[0] || 'cluster.png', mode = args[1] || 'full';
 const rpm = Number(args[2] || 4200), kmh = Number(args[3] || 120), gear = args[4] || 'G4', fuel = Number(args[5] || 35), coolant = Number(args[6] || 92);
 const sets = {};
-args.slice(7).forEach((a) => { const [k, v] = a.split('='); sets[k] = isNaN(Number(v)) ? v : Number(v); });
+args.slice(7).forEach((a) => { const [k, v] = a.split('='); sets[k] = k === 'design' ? { id: v } : isNaN(Number(v)) ? v : Number(v); });
 
 /* The stand-in: the client's API, recorded. */
 function recorder() {
@@ -55,13 +56,13 @@ function recorder() {
     });
     d.start(); clearInterval(d.timer);
     handlers['de.bmw.infotainment.vehicle.CDS'].statusEngineSpeed2({ actualValueRPMEngineCrankshaft: rpm * 4 });
-    handlers['de.bmw.infotainment.vehicle.CDS'].statusEngineTemperature({ temperatureEngineDrive: coolant + 48 });
+    handlers['de.bmw.infotainment.vehicle.CDS'].statusEngineTemperature({ temperatureEngineDrive: coolant + 48, temperatureEngineOilDrive: coolant + 48 + 12 });
     handlers['de.bmw.infotainment.vehicle.Vehicle2'].statusCarSpeed2({ speedVehicleCentreOfGravity: Math.round(kmh * 64) });
     handlers['de.bmw.infrastructure.VehicleInformation'].statusGearboxDrive({ statusActualGearDrive: gear, statusActualStageDrive: /^[PRN]$/.test(gear) ? gear : 'D' });
     handlers['de.bmw.infotainment.KombiIF'].statusRangeTankStatus({ fluidLevelFuelTank: fuel });
     d.sync();
     if (!d.status().shown) throw new Error('not shown: ' + d.status().why);
-    const target = mode === 'test' ? 'map' : 'panel', size = target === 'map' ? [1088, 480] : [1920, 720];
+    const target = d.view.built.target, size = target === 'map' ? [1088, 480] : [1920, 720];
     // the scene, as plain data for the page
     const assets = {}, layers = [];
     const ORDER = { ambient: 0, content: 1, overlay: 2, alert: 3 };

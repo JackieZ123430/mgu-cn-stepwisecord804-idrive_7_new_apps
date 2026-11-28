@@ -6,6 +6,7 @@
  *   const db = require('./kit/pack').open(path.join(__dirname, 'dtc_db'));
  *   db.json('sgbd_index.json')            // a whole (small) file, {} when missing
  *   db.get('tables/codes.json', '21F026')   // one key: only the part holding it is read
+ *   db.names()                             // every file's name in it (local change, kit/UPSTREAM)
  *
  * Each file is stored deflated on its own; a big JSON object is split into parts by the first two
  * characters of its keys, so a lookup inflates a few KB instead of the whole table. Nothing is read
@@ -51,6 +52,7 @@ function openPack(file) {
     }
     return {
         packed: true,
+        names: () => Object.keys(index.split).concat(Object.keys(index.files).filter((n) => n.indexOf('#') < 0)).sort(),
         has: (rel) => !!(index.files[rel] || index.split[rel]),
         json(rel) {
             if (!index.split[rel]) return part(rel);
@@ -76,8 +78,19 @@ function openFolder(dir) {
         try { v = JSON.parse(fs.readFileSync(path.join(dir, rel), 'utf8')); } catch (e) { v = {}; }
         return files.set(rel, v);
     };
+    const walk = (rel) => {
+        let out = [];
+        try {
+            fs.readdirSync(path.join(dir, rel)).forEach((n) => {
+                const r = rel ? rel + '/' + n : n;
+                out = fs.statSync(path.join(dir, r)).isDirectory() ? out.concat(walk(r)) : out.concat([r]);
+            });
+        } catch (e) { /* no folder: no files */ }
+        return out;
+    };
     return {
         packed: false,
+        names: () => walk('').sort(),
         has: (rel) => fs.existsSync(path.join(dir, rel)),
         json,
         get: (rel, key) => json(rel)[String(key)],

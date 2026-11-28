@@ -6,3 +6,4 @@ Local changes:
 - kit/tools/build.py: package.json "license" comes from app.json "license" (was always UNLICENSED), and the
   repository's LICENSE and LICENSE.MIT are copied into every app package (the kit's MIT notice travels with
   the kit runtime the package contains).
+- kit/runtime/pack.js: names(), every file's name in a pack or its folder (Cluster lists its themes with it).

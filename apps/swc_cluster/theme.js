@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/**
+ * theme.js - Cluster's designs: what a theme file holds, and making any theme file safe to draw. Also loaded by the
+ * designer page (tools/designer).
+ *
+ *   normalize(theme) -> { theme, problems }    never throws: unknown keys are dropped, numbers clamped, colours that
+ *                                              aren't #rrggbb / #rrggbbaa replaced by the default; problems says what
+ *                                              was changed or left out
+ *   color(hex) -> [r, g, b, a] (0..1)
+ *   PIECES        the piece types, each field's default and range (the designer builds its forms from it)
+ *
+ * A theme (themes/<id>.json):
+ *   { "schema": 1, "name": "Classic", "target": "panel" | "map",
+ *     "background": { "top", "bottom", "glow" },               colours (glow: its alpha is how strong)
+ *     "pieces": [ { "type": "dial" | "text" | "bar", ...see PIECES }, ... ] }   later pieces are drawn on top
+ * target: panel = the whole cluster (1920 x 720), over the factory gauges; map = the centre window (1088 x 480)
+ * only, the factory dials stay (the cluster in map view).
+ */
+(function (root, factory) {
+    if (typeof module === 'object' && module.exports) module.exports = factory();
+    else root.SwcTheme = factory();
+}(this, function () {
+    'use strict';
+    const SIZES = { panel: [1920, 720], map: [1088, 480] };
+    const VALUES = {
+        dial: ['speed', 'rpm', 'coolant', 'oil', 'fuel'],
+        text: ['speed', 'rpm', 'gear', 'unit', 'coolant', 'oil', 'fuel', 'fuelL', 'static'],
+        bar: ['fuel', 'coolant', 'oil', 'rpm', 'speed'],
+    };
+    const MAX_PIECES = 24, MAX_LAYERS = 60;       // cluster-render: 64 effect layers a client
+
+    /* Each field: [default, kind, a, b]: kind 'n' number a..b, 'c' colour, 'e' one of a, 's' text up to a chars,
+     * 'b' true/false, 'v' a number a..b or the word 'auto' */
+    const PIECES = {
+        dial: {
+            value: ['speed', 'e', VALUES.dial], x: [390, 'n', -400, 2400], y: [360, 'n', -400, 1200], size: [600, 'n', 60, 720],
+            min: [0, 'n', -1000, 100000], max: ['auto', 'v', 1, 100000], start: [-135, 'n', -360, 360], sweep: [270, 'n', 30, 360],
+            major: ['auto', 'v', 0.001, 100000], minor: ['auto', 'v', 0.001, 100000], labelDiv: ['auto', 'v', 0.001, 100000],
+            face: ['#0b0e14f5', 'c'], ring: ['#7d8699', 'c'], ringWidth: [4, 'n', 0, 30], ringRadius: [0.955, 'n', 0.3, 1],
+            tickColor: ['#ffffff', 'c'], minorColor: ['#aeb5c4', 'c'], tickWidth: [6.5, 'n', 0, 30], minorWidth: [3, 'n', 0, 30],
+            tickOuter: [0.92, 'n', 0.2, 1], tickLength: [0.13, 'n', 0, 0.8], minorLength: [0.06, 'n', 0, 0.8],
+            labels: [true, 'b'], labelColor: ['#ffffff', 'c'], labelSize: ['auto', 'v', 0.02, 0.3], labelRadius: [0.66, 'n', 0.1, 1.2],
+            caption: ['auto', 's', 12], captionColor: ['#98a1b3', 'c'], captionSize: [0.045, 'n', 0.01, 0.3], captionY: [0.42, 'n', -1, 1],
+            red: ['redline', 'v', 0, 100000], redColor: ['#e01a14e6', 'c'], redInner: [0.925, 'n', 0.1, 1.1], redOuter: [0.948, 'n', 0.1, 1.1],
+            needleColor: ['#ff5c1f', 'c'], needleWidth: [18, 'n', 2, 80], needleLength: [0.84, 'n', 0.1, 1.2], needleTail: [0.12, 'n', 0, 0.6],
+            needleTip: [0.3, 'n', 0, 1], needleShine: [0.35, 'n', 0, 1],
+            capColor: ['#101318', 'c'], capRim: ['#8c94a3', 'c'], capSize: [0.09, 'n', 0, 0.5],
+        },
+        text: {
+            value: ['speed', 'e', VALUES.text], text: ['', 's', 12], x: [960, 'n', -400, 2400], y: [245, 'n', -400, 1200],
+            height: [150, 'n', 8, 400], cells: [3, 'n', 1, 12], align: ['right', 'e', ['left', 'center', 'right']],
+            color: ['#ffffff', 'c'], tight: [true, 'b'],
+        },
+        bar: {
+            value: ['fuel', 'e', VALUES.bar], x: [960, 'n', -400, 2400], y: [590, 'n', -400, 1200], w: [400, 'n', 4, 1920], h: [16, 'n', 2, 400],
+            min: ['auto', 'v', -1000, 100000], max: ['auto', 'v', -1000, 100000], color: ['#ffffff', 'c'], track: ['#292e38', 'c'],
+            low: ['auto', 'v', -1000, 100000], lowColor: ['#ff8c1a', 'c'], high: ['auto', 'v', -1000, 100000], highColor: ['#ff3326', 'c'],
+        },
+    };
+    const BACKGROUND = { top: ['#030406', 'c'], bottom: ['#0a0d14', 'c'], glow: ['#16203380', 'c'] };
+
+    const HEX = /^#([0-9a-fA-F]{6})([0-9a-fA-F]{2})?$/;
+    function color(hex) {
+        const m = HEX.exec(String(hex || ''));
+        if (!m) return [0, 0, 0, 0];
+        const n = parseInt(m[1], 16), a = m[2] ? parseInt(m[2], 16) / 255 : 1;
+        return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255, Math.round(a * 1000) / 1000];
+    }
+
+    /* one field of a piece: the value given if it fits, else the default (and a problem) */
+    function field(spec, given, where, problems) {
+        const def = spec[0], kind = spec[1];
+        if (given === undefined) return def;
+        const bad = (why) => { problems.push(where + ': ' + why + ', ' + JSON.stringify(def) + ' used'); return def; };
+        if (kind === 'n' || kind === 'v') {
+            if (kind === 'v' && given === 'auto') return 'auto';
+            if (kind === 'v' && given === 'redline') return 'redline';
+            if (kind === 'v' && given === false) return false;
+            const n = Number(given);
+            if (typeof given === 'boolean' || given === null || given === '' || !isFinite(n)) return bad('not a number');
+            if (n < spec[2] || n > spec[3]) { problems.push(where + ': ' + n + ' outside ' + spec[2] + '..' + spec[3] + ', clamped'); }
+            return Math.max(spec[2], Math.min(spec[3], n));
+        }
+        if (kind === 'c') return HEX.test(String(given)) ? String(given) : bad('not a colour (#rrggbb or #rrggbbaa)');
+        if (kind === 'e') return spec[2].indexOf(given) >= 0 ? given : bad('not one of ' + spec[2].join(', '));
+        if (kind === 'b') return typeof given === 'boolean' ? given : bad('not true or false');
+        if (kind === 's') return String(given).slice(0, spec[2]);
+        return def;
+    }
+
+    /** The layers a piece makes on the cluster (cluster-render counts each). */
+    function layersOf(p) {
+        if (p.type === 'dial') return 3 + (p.caption ? 1 : 0);
+        return 1;
+    }
+
+    function normalize(input) {
+        const problems = [];
+        const t = input && typeof input === 'object' ? input : {};
+        if (!(input && typeof input === 'object')) problems.push('not a theme: an empty one used');
+        if (t.schema !== undefined && t.schema !== 1) problems.push('schema ' + t.schema + ': made for a newer version, read as schema 1');
+        const out = { schema: 1, name: String(t.name || 'Untitled').slice(0, 40), target: SIZES[t.target] ? t.target : 'panel', background: {}, pieces: [] };
+        if (t.target !== undefined && !SIZES[t.target]) problems.push('target "' + t.target + '": panel used');
+        const bg = t.background && typeof t.background === 'object' ? t.background : {};
+        Object.keys(BACKGROUND).forEach((k) => { out.background[k] = field(BACKGROUND[k], bg[k], 'background.' + k, problems); });
+        let layers = 1;
+        (Array.isArray(t.pieces) ? t.pieces : []).forEach((p, i) => {
+            const where = 'piece ' + (i + 1);
+            if (!p || !PIECES[p.type]) { problems.push(where + ': unknown type ' + JSON.stringify(p && p.type) + ', left out'); return; }
+            if (out.pieces.length >= MAX_PIECES) { problems.push(where + ': more than ' + MAX_PIECES + ' pieces, left out'); return; }
+            const spec = PIECES[p.type], q = { type: p.type };
+            Object.keys(spec).forEach((k) => { q[k] = field(spec[k], p[k], where + ' (' + p.type + ').' + k, problems); });
+            Object.keys(p).forEach((k) => { if (k !== 'type' && !spec[k]) problems.push(where + ': unknown field ' + k + ', ignored'); });
+            if (layersOf(q) + layers > MAX_LAYERS) { problems.push(where + ': over cluster-render\'s layers, left out'); return; }
+            layers += layersOf(q);
+            out.pieces.push(q);
+        });
+        if (!out.pieces.length) problems.push('no pieces: the cluster would be empty');
+        return { theme: out, problems, layers };
+    }
+
+    return { normalize, color, PIECES, BACKGROUND, VALUES, SIZES, MAX_PIECES, MAX_LAYERS, layersOf };
+}));

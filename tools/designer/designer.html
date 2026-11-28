@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cluster designer</title>
+<style>
+/*@CSS@*/
+</style>
+</head>
+<body>
+<header>
+  <h1>Cluster designer</h1>
+  <label>Start from <select id="template"></select></label>
+  <label>Name <input id="name" maxlength="40"></label>
+  <label>Draws on <select id="target"><option value="panel">the whole cluster (1920 × 720)</option><option value="map">the map window only (1088 × 480)</option></select></label>
+  <span class="grow"></span>
+  <label class="button">Open… <input id="import" type="file" accept=".json,application/json"></label>
+  <button id="copy">Copy</button>
+  <button id="download" class="primary">Download .json</button>
+</header>
+<div id="ask" class="ask" hidden><span id="ask-text"></span><button id="ask-yes" class="primary">Start again</button><button id="ask-no">Keep mine</button></div>
+<main>
+  <aside class="left">
+    <h2>Pieces</h2>
+    <ul id="pieces"></ul>
+    <div class="add">
+      <button id="add-dial">+ Dial</button><button id="add-text">+ Readout</button><button id="add-bar">+ Bar</button>
+    </div>
+    <div id="piece-actions" class="actions">
+      <button id="up" title="Draw earlier (under)">↑</button><button id="down" title="Draw later (on top)">↓</button>
+      <button id="dup">Duplicate</button><button id="del">Delete</button>
+    </div>
+    <p id="layers" class="hint"></p>
+    <div id="problems-box" class="problems"><h3>Fixed when drawn</h3><ul id="problems"></ul></div>
+  </aside>
+  <section class="centre">
+    <div id="stage" class="stage panel">
+      <canvas id="cluster" width="1920" height="720"></canvas>
+      <div id="selbox"></div>
+    </div>
+    <p id="glerror" class="error"></p>
+    <p id="note" class="note"></p>
+    <div id="export" hidden><textarea id="export-text" rows="8" readonly></textarea></div>
+    <h2>Pretend car</h2>
+    <div id="sim" class="simgrid"></div>
+    <details class="help">
+      <summary>Putting it on the car</summary>
+      <ol>
+        <li>On GitHub, open <code>apps/swc_cluster/themes/</code> on the <code>main</code> branch of the repository.</li>
+        <li>Either press <b>Copy</b> here, then on GitHub <b>Add file › Create new file</b>, name it like <code>my-design.json</code> (letters, digits and dashes: that's the design's id), paste, and commit.
+          Or press <b>Download .json</b> (where this page may download files) and use <b>Add file › Upload files</b>.</li>
+        <li>In the car, update <b>Cluster</b> in the MGU Store, open it, and pick the design on its <b>Design</b> page.</li>
+      </ol>
+      <p>What you see here is drawn by the same code and shaders the car uses; the cluster's own screen may differ a little in colour. Black areas of <i>the whole cluster</i> cover the factory gauges; the factory warning lights and messages stay on top. A design that draws on <i>the map window only</i> leaves the factory dials on each side (the cluster needs the map view for it).</p>
+      <p>Limits: at most 24 pieces and 60 layers (a dial is 3 or 4, a readout or bar 1); readouts up to 12 characters from <code>A–Z a–z 0–9 - / % ° . : × +</code>.</p>
+    </details>
+  </section>
+  <aside class="right">
+    <div id="fields"></div>
+  </aside>
+</main>
+<script>
+/*@MODULES@*/
+</script>
+<script>
+/*@DESIGNER@*/
+</script>
+</body>
+</html>

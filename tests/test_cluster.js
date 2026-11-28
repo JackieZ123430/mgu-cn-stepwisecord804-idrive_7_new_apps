@@ -15,8 +15,12 @@ const EventEmitter = require('events');
 const APP = path.join(__dirname, '..', 'apps', 'swc_cluster');
 const { Predictor } = require(path.join(APP, 'predict'));
 const { Needle } = require(path.join(APP, 'needle'));
-const { codes, CHARS } = require(path.join(APP, 'cluster'));
-const { Driver, indicated, gearOf, STALE_MS } = require(path.join(APP, 'driver'));
+const L = require(path.join(APP, 'layout'));
+const T = require(path.join(APP, 'theme'));
+const S = require(path.join(APP, 'shaders'));
+const { codes, CHARS } = L;
+const { LATENCY } = require(path.join(APP, 'cluster'));
+const { Driver, indicated, gearOf, loadThemes, STALE_MS } = require(path.join(APP, 'driver'));
 const { ClusterRender } = require(path.join(APP, 'cluster_render_client'));
 
 let failures = 0;
@@ -88,12 +92,14 @@ test('needle: direct drive sets the angle (and stops the animation)', () => {
 });
 
 /* ---------- readouts, speedometer, gears ---------- */
-test('codes: glyph indices, aligned, 8 lanes; unknown characters are spaces', () => {
-    const sp = CHARS.indexOf(' ');
-    eq(codes('42', 3, 'right'), [sp, 4, 2, sp, sp, sp, sp, sp]);
-    eq(codes('D3', 2, 'center'), [CHARS.indexOf('D'), 3, sp, sp, sp, sp, sp, sp]);
-    eq(codes('k?h', 3, 'left').slice(0, 3), [CHARS.indexOf('k'), sp, CHARS.indexOf('h')]);
-    eq(codes('123456789', 3, 'right').slice(0, 3), [1, 2, 3], 'cut to the cells');
+test('codes: glyph codes, aligned, 12 lanes; space is 0, unknown characters too', () => {
+    const c = (ch) => CHARS.indexOf(ch);
+    eq(codes('42', 3, 'right'), [0, c('4'), c('2'), 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    eq(codes('D4', 2, 'center').slice(0, 2), [c('D'), c('4')]);
+    eq(codes('k?h', 3, 'left').slice(0, 3), [c('k'), 0, c('h')]);
+    eq(codes('123456789', 3, 'right').slice(0, 3), [c('1'), c('2'), c('3')], 'cut to the cells');
+    eq(codes('×1000 rpm', 9, 'center').length, 12);
+    ok(CHARS.length <= L.ATLAS.cols * L.ATLAS.rows, 'the atlas holds every glyph');
 });
 test('speedometer: never below the true speed, within ECE R39 (at most 110 % + 4 km/h)', () => {
     for (let v = 0.5; v <= 330; v += 0.5) {
@@ -108,6 +114,115 @@ test('speedometer: never below the true speed, within ECE R39 (at most 110 % + 4
 });
 test('gears: names and wire numbers', () => {
     eq(['G1', 'G8', 'R', 'N_OR_P', 3, 10, 1, 2, 'X'].map(gearOf), [1, 8, -1, 0, 1, 8, -1, 0, undefined]);
+});
+
+/* ---------- themes ---------- */
+const ENV = { unit: 'kmh', speedMax: 260, tachMax: 8000, redline: 7000, tankSize: 60 };
+test('theme: bad input is fixed, never thrown: colours, unknown pieces and fields, clamping, schema', () => {
+    const r = T.normalize({ schema: 2, name: 'x', target: 'hud', background: { top: 'red' },
+        pieces: [{ type: 'dial', value: 'speed', size: 5000, face: '#zzz', wobble: 1 }, { type: 'star' }, null, { type: 'text', cells: 'many' }] });
+    eq(r.theme.target, 'panel');
+    eq(r.theme.background.top, T.BACKGROUND.top[0]);
+    eq(r.theme.pieces.length, 2);
+    eq(r.theme.pieces[0].size, 720, 'clamped');
+    eq(r.theme.pieces[0].face, T.PIECES.dial.face[0]);
+    eq(r.theme.pieces[1].cells, T.PIECES.text.cells[0]);
+    ['schema 2', 'target', 'background.top', 'outside', 'not a colour', 'unknown field wobble', 'unknown type', 'not a number']
+        .forEach((w) => ok(r.problems.some((p) => p.indexOf(w) >= 0), 'reports ' + w + ': ' + r.problems.join(' | ')));
+    eq(T.normalize(null).theme.pieces, []);
+    eq(T.normalize('nope').problems.length > 0, true);
+    eq(T.color('#ff800080'), [1, 128 / 255, 0, 0.502]);
+});
+test('theme: at most 24 pieces and 60 layers (cluster-render takes 64 a client)', () => {
+    const many = { pieces: [] };
+    for (let i = 0; i < 40; i++) many.pieces.push({ type: 'text', value: 'speed' });
+    const r = T.normalize(many);
+    eq(r.theme.pieces.length, T.MAX_PIECES);
+    const dials = { pieces: [] };
+    for (let i = 0; i < 20; i++) dials.pieces.push({ type: 'dial', value: 'rpm' });
+    const d = T.normalize(dials);
+    ok(d.layers <= T.MAX_LAYERS, d.layers + ' layers');
+    ok(d.problems.some((p) => p.indexOf('layers') >= 0));
+});
+test('every built-in design: no problems, and within cluster-render\'s limits once compiled', () => {
+    const list = loadThemes(APP);
+    ok(list.length >= 3 && list[0].id === 'classic', 'classic first: ' + list.map((t) => t.id).join(','));
+    list.concat([{ id: 'latency', theme: LATENCY, problems: [] }]).forEach((t) => {
+        eq(t.problems, [], t.id);
+        ['kmh', 'mph'].forEach((unit) => {
+            const env = Object.assign({}, ENV, { unit, speedMax: unit === 'mph' ? 160 : 260 });
+            const c = L.compile(t.theme, env), size = c.size;
+            ok(c.layers.length <= 60, t.id + ': ' + c.layers.length + ' layers');
+            c.layers.forEach((l, i) => {
+                const where = t.id + ' layer ' + i + ' (' + l.shader + ')';
+                ok(S[l.shader], where + ': a shader');
+                const names = Object.keys(l.uniforms).concat(Object.keys(l.binds || {}));
+                ok(names.length <= 32, where + ': ' + names.length + ' uniforms');
+                Object.keys(l.uniforms).forEach((k) => ok(l.uniforms[k].length <= 1024 && l.uniforms[k].every((x) => isFinite(x)), where + ': ' + k));
+                ok(!names.some((n) => /^u_(mvp|mv|m|v|p|normal)$/.test(n)), where + ': no reserved names');
+                ok(l.w >= 1 && l.h >= 1 && l.w <= 4096 && l.h <= 4096, where + ': size');
+                ok(l.x + l.w > -10 && l.y + l.h > -10 && l.x < size[0] + 10 && l.y < size[1] + 10, where + ': on the target');
+            });
+        });
+    });
+});
+test('layout: auto scales from the settings; labels; the red zone', () => {
+    const dial = (o) => T.normalize({ pieces: [Object.assign({ type: 'dial' }, o)] }).theme.pieces[0];
+    const sc = (o, env) => L.scale(dial(o), Object.assign({}, ENV, env || {}));
+    const pick = (x) => [x.max, x.major, x.minor, x.div, x.labels];
+    eq(pick(sc({ value: 'speed' })), [260, 20, 10, 1, 14]);
+    eq(pick(sc({ value: 'speed' }, { speedMax: 330 })), [330, 30, 10, 1, 12]);
+    eq(pick(sc({ value: 'speed' }, { unit: 'mph', speedMax: 160 })), [160, 20, 10, 1, 9]);
+    eq(pick(sc({ value: 'rpm' })), [8000, 1000, 250, 1000, 9]);
+    eq(pick(sc({ value: 'rpm' }, { tachMax: 9000 })), [9000, 1000, 500, 1000, 10]);
+    eq(sc({ value: 'speed', max: 400, major: 10 }).labels <= 16, true, 'at most 16 labels');
+    const c = L.compile(T.normalize({ pieces: [{ type: 'dial', value: 'rpm', red: 'redline' }] }).theme, ENV);
+    const face = c.layers.filter((l) => l.shader === 'DIAL')[0];
+    eq(face.uniforms.u_red.slice(0, 2), [7000 / 8000, 1]);
+    eq(face.uniforms.u_codes.slice(0, 6), codes('0', 3, 'left', 3).concat(codes('1', 3, 'left', 3)));
+    eq(face.uniforms.u_codes.length, 48);
+    const cap = c.layers.filter((l) => l.role && l.role.text === 'static')[0];
+    eq(cap.uniforms.u_text.slice(0, 9).map((i) => CHARS[i]).join(''), '×1000 rpm');
+    const noRed = L.compile(T.normalize({ pieces: [{ type: 'dial', value: 'speed', red: 'redline' }] }).theme, ENV);
+    eq(noRed.layers.filter((l) => l.shader === 'DIAL')[0].uniforms.u_red.slice(1, 2), [0], 'no redline on a speedometer');
+});
+test('layout: readouts and bars from the values', () => {
+    const txt = (role, v, env) => L.textCodes(Object.assign({ cells: 4, align: 'left' }, role), v, env).slice(0, 4).map((i) => CHARS[i]).join('').trim();
+    eq(txt({ text: 'speed' }, { speed: 124.6 }), '125');
+    eq(txt({ text: 'rpm' }, { rpm: 4237 }), '4240');
+    eq(txt({ text: 'gear' }, { gear: 'D4' }), 'D4');
+    eq(txt({ text: 'unit' }, {}, { unit: 'mph' }), 'mph');
+    eq(txt({ text: 'coolant' }, { coolant: 91.6 }), '92°');
+    eq(txt({ text: 'fuel' }, { fuel: 0.583 }), '58%');
+    eq(txt({ text: 'speed' }, {}), '--');
+    const role = (o) => L.compile(T.normalize({ pieces: [Object.assign({ type: 'bar' }, o)] }).theme, ENV).layers[1].role;
+    const fuel = role({ value: 'fuel' }), cool = role({ value: 'coolant' });
+    eq(L.barState(fuel, { fuel: 0.5 }), { level: 0.5, color: fuel.color });
+    eq(L.barState(fuel, { fuel: 0.05 }).color, fuel.lowColor, 'low fuel');
+    eq(L.barState(cool, { coolant: 125 }).color, cool.highColor, 'hot');
+    eq(L.barState(cool, { coolant: 90 }).level, 0.5);
+    eq(L.barState(cool, {}), null);
+});
+test('pack: names() lists the files of a pack and of a plain folder', () => {
+    const { execFileSync } = require('child_process');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'swc-pack-')), src = path.join(dir, 'themes');
+    fs.mkdirSync(src);
+    fs.writeFileSync(path.join(src, 'a.json'), '{"name":"A"}');
+    fs.writeFileSync(path.join(src, 'b-two.json'), '{"name":"B"}');
+    const pack = require(path.join(__dirname, '..', 'kit', 'runtime', 'pack'));
+    eq(pack.open(src).names(), ['a.json', 'b-two.json'], 'folder');
+    execFileSync('python3', ['-c', 'import sys; sys.path.insert(0, sys.argv[1]); import pack_data; pack_data.pack(sys.argv[2], sys.argv[3])',
+        path.join(__dirname, '..', 'kit', 'tools'), src, src + '.pack']);
+    const pk = pack.open(src);
+    ok(pk.packed, 'read from the pack');
+    eq(pk.names(), ['a.json', 'b-two.json']);
+    eq(pk.json('b-two.json').name, 'B');
+});
+
+test('designer: docs/designer.html is built from the app\'s current theme code, shaders, glyphs and designs', () => {
+    const { build } = require(path.join(__dirname, '..', 'tools', 'build_designer'));
+    const now = fs.readFileSync(path.join(__dirname, '..', 'docs', 'designer.html'), 'utf8');
+    ok(now === build(), 'out of date: run node tools/build_designer.js');
 });
 
 /* ---------- the driver, with a fake cluster-render ---------- */
@@ -129,12 +244,13 @@ function rig(sets) {
     const send = {
         rpm: (rpm) => handlers['de.bmw.infotainment.vehicle.CDS'].statusEngineSpeed2({ actualValueRPMEngineCrankshaft: rpm * 4 }),
         kmh: (kmh) => handlers['de.bmw.infotainment.vehicle.Vehicle2'].statusCarSpeed2({ speedVehicleCentreOfGravity: Math.round(kmh * 64) }),
-        temp: (c) => handlers['de.bmw.infotainment.vehicle.CDS'].statusEngineTemperature({ temperatureEngineDrive: c + 48 }),
+        temp: (c, o) => handlers['de.bmw.infotainment.vehicle.CDS'].statusEngineTemperature({ temperatureEngineDrive: c + 48, temperatureEngineOilDrive: (o || c) + 48 }),
         gear: (g, s) => handlers['de.bmw.infrastructure.VehicleInformation'].statusGearboxDrive({ statusActualGearDrive: g, statusActualStageDrive: s }),
         fuel: (l) => handlers['de.bmw.infotainment.KombiIF'].statusRangeTankStatus({ fluidLevelFuelTank: l }),
     };
     return { d, settings, send, clock, cr: () => cr, ready: () => { cr.ready = true; cr.emit('ready'); }, panic };
 }
+const needleOf = (d, value) => (d.view.needles.filter((n) => n.value === value)[0] || {}).needle;
 test('driver: off -> no connection; on without data -> connected, nothing drawn', () => {
     const r = rig({ enabled: false });
     r.d.sync();
@@ -145,26 +261,25 @@ test('driver: off -> no connection; on without data -> connected, nothing drawn'
     eq(r.cr().count('effect'), 0);
     ok(/live car data/.test(r.d.status().why));
 });
-test('driver: live data -> the full layout within cluster-render\'s limits; needles animated per sample', () => {
+test('driver: live data -> the design within cluster-render\'s limits; needles animated per sample', () => {
     const r = rig();
     r.d.sync(); r.ready();
     r.send.rpm(800); r.send.kmh(0); r.d.sync();
     const cr = r.cr(), st = r.d.status();
     ok(st.shown, 'shown: ' + st.why);
+    eq(st.design.id, 'classic');
     const effects = cr.calls.filter((c) => c[0] === 'effect'), assets = cr.calls.filter((c) => c[0] === 'asset');
-    ok(effects.every((c) => c[1].target === 'panel'));
+    ok(effects.every((c) => c[1].target === 'panel' && /^#version 100/.test(c[1].fs)));
     ok(effects.length <= 64, effects.length + ' effect layers');
-    ok(assets.length <= 16, assets.length + ' assets');
-    const pixelMemory = assets.reduce((s, c) => s + c[1].w * c[1].h * (c[1].format === 'r8' ? 1 : 4) * 2, 0);
-    ok(pixelMemory <= 16 * 1024 * 1024, pixelMemory + ' bytes of pixel memory');
-    ok(effects.some((c) => c[1].klass === 'ambient' && c[1].w === 1920 && c[1].h === 720), 'an opaque background over the factory gauges');
+    eq(assets.length, 1, 'one asset: the glyph atlas');
+    ok(assets[0][1].w <= 2048 && assets[0][1].h <= 2048, 'within 2048 x 2048');
+    ok(effects.some((c) => c[1].klass === 'ambient' && c[1].w === 1920 && c[1].h === 720), 'a background over the factory gauges');
     const before = cr.count('animate');
     for (let i = 1; i <= 10; i++) { r.clock.t += 50; r.send.rpm(800 + i * 100); }
     eq(cr.count('animate') - before, 10, 'one animation a sample');
     const keys = cr.last('animate')[2].keys.split(' ').map((k) => k.split(':').map(Number));
     eq(keys[1][0], 50, 'over the time between samples');
-    // 1800 rpm now, rising 2000 rpm/s (settling): the needle heads past it, by up to (50 + 50 ms) x the rate
-    const n = r.d.view.rpm, end = (keys[1][1] + 135) / 270 * 8000;
+    const n = needleOf(r.d, 'rpm'), end = (keys[1][1] + 135) / 270 * 8000;
     ok(end > 1800 && end <= 1800 + 0.1 * 2000 + 1, 'leads the value: ' + end);
     near(n.to, keys[1][1], 0.006, 'the needle keeps where it was sent (to 0.01 degree)');
 });
@@ -174,21 +289,22 @@ test('driver: readouts: speed as the speedometer shows it, gear, fuel, coolant; 
     r.send.rpm(2500); r.send.kmh(100); r.send.gear('G4', 'D'); r.send.fuel(30); r.send.temp(90); r.d.sync();
     const cr = r.cr();
     const uni = (name) => cr.calls.filter((c) => c[0] === 'uniform' && c[2] === name);
-    const texts = uni('u_text').map((c) => c[3].slice(0, 3).map((i) => CHARS[i]).join(''));
+    const texts = uni('u_text').map((c) => c[3].map((i) => CHARS[i]).join('').trim());
     ok(texts.indexOf('104') >= 0, 'speed 104 (100 km/h true): ' + JSON.stringify(texts));
-    ok(texts.indexOf('D4 ') >= 0, 'gear D4: ' + JSON.stringify(texts));
-    ok(uni('u_level').some((c) => c[3][0] === 0.5), 'fuel 30 of 60 l');
-    ok(uni('u_level').some((c) => c[3][0] === 0.5), 'coolant 90 C: (90-50)/80');
+    ok(texts.indexOf('D4') >= 0, 'gear D4: ' + JSON.stringify(texts));
+    ok(uni('u_level').some((c) => c[3][0] === 0.5), 'fuel 30 of 60 l, coolant 90 C: (90-50)/80');
     const n = cr.calls.length;
     r.d.sync(); r.d.sync();
     eq(cr.calls.length, n, 'nothing new');
     r.send.gear('G4', 'P'); r.d.sync();
     ok(cr.calls.length > n && cr.last('uniform')[2] === 'u_text');
 });
-test('driver: mph: the 160 mph face and mph readout', () => {
+test('driver: mph: the speed scale and readout in mph', () => {
     const r = rig({ unit: 'mph' });
     r.d.sync(); r.ready(); r.send.rpm(2000); r.send.kmh(100); r.d.sync();
-    ok(r.d.view.built.speedFace === 'face_mph160' && r.d.view.built.unit === 'mph');
+    eq(r.d.view.built.env.unit, 'mph');
+    eq(r.d.view.built.env.speedMax, 160);
+    eq(needleOf(r.d, 'speed').max, 160);
     eq(r.d.status().shownSpeed, Math.round(104 / 1.609344));
 });
 test('driver: stale data, Stop all, switching off -> layers dropped (the factory cluster back)', () => {
@@ -208,18 +324,25 @@ test('driver: stale data, Stop all, switching off -> layers dropped (the factory
     eq(cr.count('close'), 1, 'disconnected');
     ok(!r.d.status().shown);
 });
-test('driver: layout settings rebuild, the look-ahead doesn\'t; the test layout is one dial in the map window', () => {
+test('driver: designs: picking one rebuilds; an unknown one falls back; the look-ahead doesn\'t rebuild; the test layout', () => {
     const r = rig();
     r.d.sync(); r.ready(); r.send.rpm(800); r.send.kmh(0); r.d.sync();
     const cr = r.cr(), effects = () => cr.count('effect');
+    eq(r.d.themes().map((t) => t.id).slice(0, 1), ['classic']);
     const e0 = effects();
     r.settings.set('lookAhead', 100);
     eq(effects(), e0, 'no rebuild for the look-ahead');
+    r.d.select('track');
+    eq(r.d.status().design.id, 'track');
+    ok(effects() > e0, 'rebuilt');
+    ok(r.d.view.built.theme.name === 'Track');
+    r.settings.set('design', { id: 'gone' });
+    eq(r.d.status().design.id, 'classic', 'an unknown design: the first');
+    r.d.select('centre-minimal');
+    eq(r.d.view.built.target, 'map', 'a map-window design');
     r.settings.set('clusterLayout', 'test');
-    const made = cr.calls.slice(cr.calls.map((c) => c[0]).lastIndexOf('drop') + 1).filter((c) => c[0] === 'effect');
-    ok(made.length > 0 && made.every((c) => c[1].target === 'map'), 'all on the map target');
-    eq(r.d.view.speed, null);
-    ok(r.d.view.rpm);
+    eq(r.d.view.built.theme.name, 'Latency test');
+    eq(r.d.view.needles.map((n) => n.value), ['rpm']);
 });
 
 /* ---------- the real client against a fake service ---------- */

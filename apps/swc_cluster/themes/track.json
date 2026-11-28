@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "name": "Track",
+  "target": "panel",
+  "background": { "top": "#000000", "bottom": "#07090d", "glow": "#2a0f0a66" },
+  "pieces": [
+    { "type": "bar", "value": "rpm", "x": 960, "y": 52, "w": 1500, "h": 22, "color": "#ffd21f", "track": "#1c1f26", "highColor": "#ff2a1a" },
+    { "type": "dial", "value": "rpm", "x": 960, "y": 390, "size": 620, "start": -120, "sweep": 240, "face": "#05060aff", "ring": "#ff5c1f",
+      "ringWidth": 5, "tickColor": "#ffffff", "minorColor": "#6d7487", "labelSize": 0.085, "labelRadius": 0.68, "red": "redline",
+      "needleColor": "#ffffff", "needleWidth": 14, "needleShine": 0, "capColor": "#ff5c1f", "capRim": "#ffffff", "captionY": 0.62 },
+    { "type": "text", "value": "gear", "x": 960, "y": 470, "height": 120, "cells": 2, "align": "center", "color": "#ff5c1f" },
+    { "type": "text", "value": "speed", "x": 330, "y": 330, "height": 200, "cells": 3, "align": "right", "color": "#ffffff" },
+    { "type": "text", "value": "unit", "x": 330, "y": 465, "height": 48, "cells": 4, "align": "center", "color": "#8b93a5", "tight": false },
+    { "type": "text", "value": "static", "text": "OIL", "x": 1500, "y": 250, "height": 34, "cells": 3, "align": "center", "color": "#8b93a5", "tight": false },
+    { "type": "text", "value": "oil", "x": 1640, "y": 250, "height": 60, "cells": 4, "align": "right", "color": "#ffffff" },
+    { "type": "text", "value": "static", "text": "WATER", "x": 1500, "y": 340, "height": 34, "cells": 5, "align": "center", "color": "#8b93a5", "tight": false },
+    { "type": "text", "value": "coolant", "x": 1640, "y": 340, "height": 60, "cells": 4, "align": "right", "color": "#ffffff" },
+    { "type": "text", "value": "static", "text": "FUEL", "x": 1500, "y": 430, "height": 34, "cells": 4, "align": "center", "color": "#8b93a5", "tight": false },
+    { "type": "text", "value": "fuel", "x": 1640, "y": 430, "height": 60, "cells": 4, "align": "right", "color": "#ffffff" },
+    { "type": "bar", "value": "fuel", "x": 1590, "y": 500, "w": 300, "h": 12 }
+  ]
+}

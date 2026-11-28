@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "name": "Centre Minimal",
+  "target": "map",
+  "background": { "top": "#05070bf2", "bottom": "#0a0d14f2", "glow": "#16203300" },
+  "pieces": [
+    { "type": "text", "value": "speed", "x": 544, "y": 190, "height": 200, "cells": 3, "align": "right", "color": "#ffffff" },
+    { "type": "text", "value": "unit", "x": 544, "y": 320, "height": 44, "cells": 4, "align": "center", "color": "#8b93a5", "tight": false },
+    { "type": "text", "value": "gear", "x": 930, "y": 190, "height": 120, "cells": 2, "align": "center", "color": "#ff5c1f" },
+    { "type": "text", "value": "rpm", "x": 150, "y": 190, "height": 70, "cells": 4, "align": "right", "color": "#c7ccd6" },
+    { "type": "text", "value": "static", "text": "rpm", "x": 150, "y": 245, "height": 30, "cells": 3, "align": "center", "color": "#8b93a5", "tight": false },
+    { "type": "bar", "value": "rpm", "x": 544, "y": 410, "w": 900, "h": 20, "color": "#ff5c1f", "highColor": "#ff2a1a" }
+  ]
+}

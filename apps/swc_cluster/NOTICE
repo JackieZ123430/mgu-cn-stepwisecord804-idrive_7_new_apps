@@ -8,7 +8,7 @@ cluster_render_client.js
     of this app's repository, https://github.com/StepwiseCord804/Idrive_7_new_apps). Its source is the
     file itself.
 
-face_*.wad, glyphs.wad
+glyphs.wad
     Drawn by tools/make_cluster_art.js with the font DejaVu Sans Bold.
     DejaVu fonts: Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera is a
     trademark of Bitstream, Inc. DejaVu changes are in the public domain. The Bitstream Vera licence
