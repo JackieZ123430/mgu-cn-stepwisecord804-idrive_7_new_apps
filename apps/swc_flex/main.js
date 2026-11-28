@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * Flex Fuel - the ethanol content of the fuel (E%), as the engine unit (DME) reports it from a flex fuel kit's
- * sensor (bootmod3's, or any kit that feeds the DME).
+ * sensor (MHD's, bootmod3's, or any kit that feeds the DME: read the same way for every tune).
  *
  *   Ethanol   E% big, on a 0-100 bar with E10 / E30 / E50 / E85 marked; the target; the fuel in the tank; the
  *             last 24 hours
@@ -10,8 +10,9 @@
  *             the fuel in the tank, in litres or US gallons (setting). The tank's size: set by hand, or (Auto)
  *             learned from the fuel level the car reports after a fill-up (tank.js: the car reports no size)
  *   History   E% over the last days (setting), lowest, highest
- *   Source    what each way of reading E% answered (DME identifier 550D, OBD-II PID 52), raw bytes included:
- *             which one a tune fills differs, so this page says which works on this car
+ *   Source    what each way of reading E% answered (DME identifier 550D, OBD-II PID 52), raw bytes included,
+ *             and whether the DME lists PID 52 as supported: which one a tune fills differs, so this page says
+ *             which works on this car
  *
  * READ ONLY. It talks to the DME through kit/readonly-diag.js, which refuses everything but reading requests
  * (22 ReadDataByIdentifier, 01 OBD current data) before they leave the head unit: no writes, no sessions, no
@@ -315,9 +316,16 @@ mgu.run({
                 }
                 cv.text(state, 1552, y + 14, 26, col, { align: 'right', font: 'bold' });
                 if (res) cv.text((res.raw ? 'reply ' + res.raw + '  ·  ' : '') + ago(Date.now() - res.at), 1552, y + 46, 18, t.dim, { align: 'right', literal: true });
+                if (s.key === 'OBD52') {
+                    const sup = reader.support;
+                    const says = !sup ? 'not asked yet' : sup.state === 'ok' ? (sup.pid52 ? 'yes' : 'no (the tune may not have it on)')
+                        : sup.state === 'refused' ? 'refused' : sup.state === 'none' ? 'no answer' : 'unexpected reply';
+                    cv.text('Listed by the DME as supported (01 40): ' + says + (sup && sup.raw ? '  ·  reply ' + sup.raw : ''), 48, y + 74, 18,
+                        sup && sup.state === 'ok' && sup.pid52 ? t.text : t.dim, { literal: true });
+                }
             });
             const notes = [
-                'A flex fuel kit feeds the DME; which of these a tune fills differs. 0 % can also mean the DME has no sensor reading.',
+                'MHD, bootmod3 or any flex kit: the sensor feeds the DME; which of these a tune fills differs. 0 % can also mean no sensor reading.',
                 'Ignition on: the DME doesn\'t answer while the car sleeps. Close the app while flashing the DME. Reading only: nothing is written.',
             ];
             notes.forEach((n, i) => cv.text(n, 48, p.y + p.h - 52 + i * 26, 18, t.dim));

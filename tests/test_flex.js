@@ -8,7 +8,7 @@
  */
 const path = require('path');
 const APP = path.join(__dirname, '..', 'apps', 'swc_flex');
-const { SOURCES, decode, EthanolReader, byKey } = require(path.join(APP, 'ethanol'));
+const { SOURCES, decode, decodeSupport, EthanolReader, byKey } = require(path.join(APP, 'ethanol'));
 const { plan, unitOf, toUnit, toLitres } = require(path.join(APP, 'blend'));
 const { History, MAX_GAP } = require(path.join(APP, 'history'));
 const { TankLearner, HOLD_MS } = require(path.join(APP, 'tank'));
@@ -23,7 +23,7 @@ const D550 = byKey('550D'), OBD = byKey('OBD52');
 
 /** A fake DME: answers per source key, counts the requests. A function answer gets the request count. */
 function fakeDme(answers) {
-    const asked = { '550D': 0, OBD52: 0 };
+    const asked = { '550D': 0, OBD52: 0, OBD40: 0 };
     const read = (s) => {
         asked[s.key]++;
         const a = answers[s.key];
@@ -53,15 +53,24 @@ test('decode: refusals, no answer, wrong replies', () => {
     eq(decode(OBD, [0x41, 0x51, 0x01]).state, 'bad', 'another PID');
 });
 
+test('decodeSupport: PID 52 is bit 0x40 of the third byte of 01 40\'s list', () => {
+    eq(decodeSupport([0x41, 0x40, 0x00, 0x00, 0x40, 0x00]).pid52, true);
+    eq(decodeSupport([0x41, 0x40, 0xFF, 0xFF, 0xBF, 0xFF]).pid52, false, 'every PID but 52');
+    eq(decodeSupport([0x41, 0x40, 0x00, 0x00, 0x00, 0x00]), { state: 'ok', pid52: false, raw: '41 40 00 00 00 00' });
+    eq(decodeSupport([0x7F, 0x01, 0x12]).state, 'refused');
+    eq(decodeSupport([0x41, 0x40, 0x00]).state, 'bad', 'too short');
+    eq(decodeSupport(null).state, 'none');
+});
+
 /* ---------- the reader ---------- */
 test('reader: probes both, auto uses the first that answers', async () => {
     const dme = fakeDme({ '550D': ok550(120), OBD52: okObd(120) });
     const r = new EthanolReader(dme.read, { prefer: () => 'auto' });
     eq(await r.poll(), '550D');
-    eq(dme.asked, { '550D': 1, OBD52: 1 }, 'probe asks each once');
+    eq(dme.asked, { '550D': 1, OBD52: 1, OBD40: 1 }, 'probe asks each once, and the PID list');
     near(r.current().value, 47.1, 0.05);
     await r.poll(); await r.poll();
-    eq(dme.asked, { '550D': 3, OBD52: 1 }, 'then only the one in use');
+    eq(dme.asked, { '550D': 3, OBD52: 1, OBD40: 1 }, 'then only the one in use');
 });
 test('reader: auto prefers a source above 0 % (a DME without a sensor reading may answer 0)', async () => {
     const dme = fakeDme({ '550D': ok550(0), OBD52: okObd(110) });
@@ -108,7 +117,19 @@ test('reader: reprobe() asks every source again', async () => {
     const dme = fakeDme({ '550D': ok550(100), OBD52: okObd(100) });
     const r = new EthanolReader(dme.read, { prefer: () => 'auto' });
     await r.poll(); r.reprobe(); await r.poll();
-    eq(dme.asked, { '550D': 2, OBD52: 2 });
+    eq(dme.asked, { '550D': 2, OBD52: 2, OBD40: 2 });
+});
+
+test('reader: the probe also asks whether the DME lists PID 52; polls don\'t', async () => {
+    const dme = fakeDme({ '550D': [0x7F, 0x22, 0x31], OBD52: okObd(130), OBD40: [0x41, 0x40, 0x00, 0x00, 0x40, 0x00] });
+    const r = new EthanolReader(dme.read, { prefer: () => 'auto' });
+    await r.poll();
+    eq([r.support.state, r.support.pid52], ['ok', true]);
+    await r.poll(); await r.poll();
+    eq(dme.asked.OBD40, 1);
+    const quiet = new EthanolReader(fakeDme({ OBD40: new Error('x') }).read, { prefer: () => 'auto' });
+    await quiet.poll();
+    eq(quiet.support.state, 'none', 'a throwing link: no answer');
 });
 
 /* ---------- fill-up ---------- */

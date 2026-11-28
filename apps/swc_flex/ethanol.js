@@ -3,14 +3,18 @@
 /**
  * ethanol.js - the ethanol content of the fuel (E%), as the engine unit (DME, 0x12) reports it.
  *
- * A flex fuel kit (bootmod3's, MHD's...) wires the ethanol sensor to the DME; the DME's software then knows the
- * fuel's ethanol share. Two standard ways to read it, both read-only diagnostic requests:
+ * A flex fuel kit (MHD's, bootmod3's...) wires the ethanol sensor to the DME; the DME's software then knows the
+ * fuel's ethanol share. Two standard ways to read it, both read-only diagnostic requests (the same for every
+ * tune: no tuner-specific way of reading E% is documented, MHD's known requests are controls, 2F xx):
  *
  *   550D   BMW identifier "Prozent Alkohol im Kraftstoff" (PROZENT_ALK_KRST): 22 55 0D -> 62 55 0D <x>
  *   OBD52  OBD-II PID 0x52 "Ethanol fuel %":                                  01 52    -> 41 52 <x>
  *          both x * 100 / 255 %
  *
  * Which of them a tuned DME fills depends on the tune: the Source page shows what each one answered.
+ *
+ *   OBD40  OBD-II PID 0x40, "PIDs supported 41-60": 01 40 -> 41 40 <4 bytes>, one bit a PID; does the DME
+ *          (as tuned) say it has PID 52? Asked once a probe, for the Source page only.
  *
  *   decode(source, reply) -> { state: 'ok', value, raw } | { state: 'refused', nrc, raw } | { state: 'none' }
  *                            | { state: 'bad', raw }         (reply: bytes, null = no answer)
@@ -30,6 +34,7 @@ const SOURCES = [
     { key: 'OBD52', label: 'OBD-II PID 52', short: 'OBD 52', sid: 0x01, data: [0x52] },
 ];
 const FAILS_BEFORE_PROBE = 3;
+const SUPPORT = { key: 'OBD40', label: 'OBD-II PIDs supported (41-60)', short: 'OBD 40', sid: 0x01, data: [0x40] };
 
 const hexOf = (bytes) => Array.prototype.map.call(bytes || [], (b) => (b < 16 ? '0' : '') + b.toString(16).toUpperCase()).join(' ');
 const byKey = (key) => SOURCES.filter((s) => s.key === key)[0] || null;
@@ -45,6 +50,17 @@ function decode(source, reply) {
     return { state: 'ok', value: Math.round(x * SCALE * 10) / 10, raw };
 }
 
+/** 01 40's reply -> { state: 'ok', pid52: bool, raw } (or decode()'s other states). Bit of PID n: byte (n - 0x41) >> 3,
+ * mask 0x80 >> ((n - 0x41) & 7): PID 52 is byte 2, 0x40. */
+function decodeSupport(reply) {
+    if (!reply || !reply.length) return { state: 'none' };
+    const raw = hexOf(reply);
+    if (reply[0] === 0x7F) return { state: 'refused', nrc: reply[2], raw };
+    if (reply.length < 6 || reply[0] !== 0x41 || reply[1] !== 0x40) return { state: 'bad', raw };
+    const i = 0x52 - 0x41;
+    return { state: 'ok', pid52: (reply[2 + (i >> 3)] & (0x80 >> (i & 7))) !== 0, raw };
+}
+
 class EthanolReader {
     constructor(read, opts) {
         this.read = read;
@@ -55,6 +71,7 @@ class EthanolReader {
         this.fails = 0;
         this.last = null;           // { value, source, at }
         this.probes = 0;
+        this.support = null;        // decodeSupport() of the last probe, with at
     }
 
     async tryOne(source) {
@@ -80,6 +97,9 @@ class EthanolReader {
     async probe() {
         this.probes++;
         for (const s of SOURCES) await this.tryOne(s);
+        let sup;
+        try { sup = await this.read(SUPPORT); } catch (e) { sup = null; }
+        if (sup !== undefined) this.support = Object.assign(decodeSupport(sup), { at: this.now() });
         this.using = this.choose();
         this.fails = 0;
         this.keep(this.using);                  // (the reading shown is always the chosen source's)
@@ -106,4 +126,4 @@ class EthanolReader {
     current() { return this.last; }
 }
 
-module.exports = { SOURCES, DME, SCALE, decode, EthanolReader, hexOf, byKey };
+module.exports = { SOURCES, SUPPORT, DME, SCALE, decode, decodeSupport, EthanolReader, hexOf, byKey };
