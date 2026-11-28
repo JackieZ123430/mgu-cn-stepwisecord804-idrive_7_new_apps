@@ -156,7 +156,9 @@ rebuilt and restarted in about a second. Without `oap-sdk/` the emulator builds 
 preview (the local change in `kit/UPSTREAM`); upstream it needs the SDK.
 
 **Install on the car through the Store:** MGU Store > Sources > Add source >
-`StepwiseCord804/Idrive_7_new_apps`, on a branch or Tags. Also install `idrive7-renderd`
+`StepwiseCord804/Idrive_7_new_apps`, channel **branch `main`**. The head unit builds each app itself
+from the repository (with the car's own SDK), and every commit to `main` that changes an app or the
+kit files it uses shows up as an update. Also install `idrive7-renderd`
 (and `mgu-inputgate` if the app grabs the controller) from `cauliflowermossgrape/idrive7-apps`.
 
 ---
@@ -182,8 +184,9 @@ here with "Cannot find module 'apps/...'". That's expected.
 ## Next steps
 
 1. **Try Flex Fuel on the car** (ignition on) and check its Source page.
-2. **A new app**: copy `apps/swc_starter/` to `apps/swc_<name>/`, then give it a new `id`, `title`
-   and `loggingId` (`OAN3`, ...).
+2. **A new app**: copy `apps/swc_starter/` to `apps/swc_<name>/`, then give it a new `id`, `title`,
+   `loggingId` (`OAN3`, ...) and its own `icon.png` (`node kit/tools/make_icon.js <glyph> apps/<id>/icon.png`:
+   the car's build doesn't download the icon tool).
 3. **Extract `oap-sdk` from your car** and build an installable package, or add this repository
    as a Store source and let the car build it.
 4. **Updating the kit:** copy `kit/` and `deploy/` again from a newer upstream commit, then

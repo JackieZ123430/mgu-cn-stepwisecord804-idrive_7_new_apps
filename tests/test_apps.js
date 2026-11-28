@@ -74,6 +74,13 @@ ids.forEach((id) => {
         });
         assert(spec.license === 'GPL-3.0-or-later', 'license must be "GPL-3.0-or-later" (the repository\'s, LICENSE)');
         assert(fs.existsSync(path.join(APPS, id, 'main.js')), 'no main.js');
+        // the Store's build downloads only mgu-repo.json's "shared" files, without kit/tools/make_icon.js: an
+        // app brings its own icon (node kit/tools/make_icon.js <glyph> apps/<id>/icon.png); the Store lists it too
+        const icon = path.join(APPS, id, 'icon.png');
+        assert(fs.existsSync(icon), 'no icon.png (make one: node kit/tools/make_icon.js "' + (spec.iconGlyph || '') + '" apps/' + id + '/icon.png)');
+        const png = fs.readFileSync(icon);
+        assert(png.readUInt32BE(16) === 140 && png.readUInt32BE(20) === 140, 'icon.png must be 140 x 140');
+        assert(png.length <= 128 * 1024, 'icon.png over 128 KiB (the Store\'s limit)');
     });
 });
 
