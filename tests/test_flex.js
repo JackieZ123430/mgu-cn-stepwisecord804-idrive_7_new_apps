@@ -9,7 +9,7 @@
 const path = require('path');
 const APP = path.join(__dirname, '..', 'apps', 'swc_flex');
 const { SOURCES, decode, EthanolReader, byKey } = require(path.join(APP, 'ethanol'));
-const { plan } = require(path.join(APP, 'blend'));
+const { plan, unitOf, toUnit, toLitres } = require(path.join(APP, 'blend'));
 const { History, MAX_GAP } = require(path.join(APP, 'history'));
 
 let failures = 0;
@@ -130,6 +130,33 @@ test('plan: full tank, bad settings', () => {
     eq(plan({ tank: 60, nowL: 80, nowE: 30, target: 30, e85: 85, pump: 10 }).room, 0, 'more than the tank: full');
     eq(plan({ tank: 0, nowL: 0, nowE: 0, target: 30, e85: 85, pump: 10 }).reachable, false);
     eq(plan({ tank: 60, nowL: 10, nowE: 0, target: 30, e85: 10, pump: 10 }).reachable, false, 'E85 not above pump fuel');
+});
+
+test('units: litres and US gallons; unknown -> litres', () => {
+    const gal = unitOf('gal');
+    near(toUnit(3.785411784, gal), 1, 1e-9);
+    near(toLitres(15.9, gal), 60.19, 0.01);
+    near(toUnit(toLitres(21.9, gal), gal), 21.9, 1e-9, 'round trip');
+    eq(unitOf('nope').key, 'l');
+    eq([unitOf('l').step, gal.step, gal.dec], [5, 1, 1]);
+});
+test('plan in US gallons: the same blend as in litres, rounded to 0.1 gal', () => {
+    const gal = unitOf('gal'), g = (l) => toUnit(l, gal);
+    const L = plan({ tank: 60, nowL: 24, nowE: 49, target: 30, e85: 85, pump: 10 });
+    const G = plan({ tank: g(60), nowL: g(24), nowE: 49, target: 30, e85: 85, pump: 10 });
+    eq([G.room, G.e85L, G.pumpL], [9.5, 0.9, 8.6]);
+    eq([G.result, G.reachable, G.e85Only, G.pumpOnly], [L.result, L.reachable, L.e85Only, L.pumpOnly]);
+    near(toLitres(G.e85L, gal), L.e85L, 0.2, 'E85 within the rounding');
+    // a 15.6 gal tank (G20) a quarter full of E10, to E50 with 93 (E10) and E85
+    const q = plan({ tank: 15.6, nowL: 3.9, nowE: 10, target: 50, e85: 85, pump: 10 });
+    near((3.9 * 10 + q.e85L * 85 + q.pumpL * 10) / 15.6, 50, 0.3);
+    near(q.e85L + q.pumpL, 11.7, 1e-9, 'the room filled');
+});
+test('plan: names the pump fuel in why; a nearly full tank (under 1 %) is full in any unit', () => {
+    const hi = plan({ tank: 15.6, nowL: 10, nowE: 80, target: 30, e85: 85, pump: 10, pumpName: '93 octane' });
+    if (!/93 octane alone/.test(hi.why)) throw new Error(hi.why);
+    eq(plan({ tank: 15.6, nowL: 15.5, nowE: 30, target: 30, e85: 85, pump: 10 }).why, 'the tank is full');
+    eq(plan({ tank: 15.6, nowL: 15, nowE: 30, target: 30, e85: 85, pump: 10 }).room, 0.6, '0.6 gal still fits');
 });
 
 /* ---------- history ---------- */

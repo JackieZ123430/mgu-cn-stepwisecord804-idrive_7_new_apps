@@ -23,8 +23,13 @@ kit such as bootmod3's. Four pages:
 
 - **Ethanol:** E% big, on a 0-100 bar (E10, E30, E50, E85 marked), against your target, the fuel in
   the tank and the last 24 hours.
-- **Fill-up:** how many litres of E85 and of pump fuel take a full tank to your target, from the E%
-  measured now. Also what E85 only or pump fuel only would give.
+- **Fill-up:** how much E85 and how much pump fuel (93 octane, ...) to put in to reach your target
+  blend with a full tank. It works from the E% measured now, the fuel in the tank (from the car, or
+  set with +/- when the car doesn't send it) and your tank size, and accounts for the ethanol in your
+  station's E85 (often 70-85 %) and in the pump fuel (E10). Also what E85 only or pump fuel only would
+  give. **Litres or US gallons** (setting *Volume unit*; the tank size is then set in that unit).
+
+![The Fill-up page in US gallons, with 93 octane](docs/emulator-swc_flex-fillup-gal.png)
 - **History:** E% over the last 1 to 365 days (setting), lowest and highest.
 - **Source:** what the DME answered to each way of asking, with the raw bytes.
 

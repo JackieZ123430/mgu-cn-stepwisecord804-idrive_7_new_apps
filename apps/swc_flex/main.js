@@ -6,7 +6,8 @@
  *
  *   Ethanol   E% big, on a 0-100 bar with E10 / E30 / E50 / E85 marked; the target; the fuel in the tank; the
  *             last 24 hours
- *   Fill-up   how many litres of E85 and of pump fuel take a full tank to the target, from the E% measured now
+ *   Fill-up   how much E85 and pump fuel (93, ...) take a full tank to the target, from the E% measured now and
+ *             the fuel in the tank, in litres or US gallons (setting)
  *   History   E% over the last days (setting), lowest, highest
  *   Source    what each way of reading E% answered (DME identifier 550D, OBD-II PID 52), raw bytes included:
  *             which one a tune fills differs, so this page says which works on this car
@@ -25,7 +26,7 @@ const G = require('./kit/gauges');
 const { withAlpha } = require('./kit/canvas');
 const { ReadOnlyDiag } = require('./kit/readonly-diag');
 const { SOURCES, DME, EthanolReader, byKey } = require('./ethanol');
-const { plan } = require('./blend');
+const { plan, unitOf, toUnit, toLitres } = require('./blend');
 const { History } = require('./history');
 
 const W = 1600, H = 520;
@@ -37,6 +38,8 @@ const NRC = { 0x11: 'service not supported', 0x12: 'not supported', 0x13: 'wrong
     0x31: 'not supported (out of range)', 0x33: 'access denied', 0x7F: 'not in this session' };
 
 const isNum = (x) => typeof x === 'number' && isFinite(x);
+// what the pump fuel is called on the page (setting pumpName)
+const PUMP_NAMES = { pump: 'Pump fuel', 93: '93 octane', 91: '91 octane', 95: '95 (Super)', 98: '98 (Super Plus)' };
 function ago(ms) {
     if (!isNum(ms)) return '';
     const s = Math.max(0, Math.round(ms / 1000));
@@ -47,6 +50,13 @@ mgu.run({
     async start(ctx) {
         const { ui, settings, log } = ctx;
         const num = (k, d) => (isNum(Number(settings.get(k))) ? Number(settings.get(k)) : d);
+        /* ---------- volumes: kept in litres (as the car sends them), shown in the unit set ---------- */
+        const unit = () => unitOf(settings.get('volumeUnit'));
+        /** the tank's size in litres, from the setting of the unit in use */
+        const tankSize = () => (unit().key === 'gal' ? toLitres(num('tankSizeGal', 15.9), unit()) : num('tankSize', 60));
+        /** litres as the unit's number, with its decimals ("15.9", "60") */
+        const vol = (l) => toUnit(l, unit()).toFixed(unit().dec);
+        const pumpName = () => PUMP_NAMES[settings.get('pumpName')] || PUMP_NAMES.pump;
 
         /* ---------- the diagnostic link (reading only) and the reader ---------- */
         const link = new ReadOnlyDiag(ctx.signals, log);
@@ -91,7 +101,7 @@ mgu.run({
             },
         }, log).then((s) => log.info('tank level ' + (s.error ? 'not available: ' + s.error : 'subscribed')));
         const tankNow = () => {
-            const tank = num('tankSize', 60);
+            const tank = tankSize();
             if (demo()) return { l: 24, live: true, demo: true };
             if (isNum(tankLive) && Date.now() - tankT < 120000) return { l: Math.min(tankLive, tank), live: true };
             return { l: handL !== null ? handL : Math.round(tank / 4), live: false };
@@ -173,7 +183,8 @@ mgu.run({
                 const d = Math.round(r.value - target);
                 line(G.TOP + 84, 'Target E' + target, d === 0 ? 'on target' : Math.abs(d) + ' % ' + (d > 0 ? 'above' : 'below'), Math.abs(d) <= 3 ? t.ok || t.text : t.warn);
             } else line(G.TOP + 84, 'Target E' + target, '--', t.dim);
-            line(G.TOP + 124, 'In the tank', Math.round(tank.l) + ' l of ' + num('tankSize', 60) + ' l' + (tank.live ? '' : ' (not from the car)'), tank.live ? t.text : t.dim);
+            const u = unit().name;
+            line(G.TOP + 124, 'In the tank', vol(tank.l) + ' ' + u + ' of ' + vol(tankSize()) + ' ' + u + (tank.live ? '' : ' (not from the car)'), tank.live ? t.text : t.dim);
             const from = Date.now() - DAY;
             const pts = (r && r.demo ? demoHistory(from) : history.since(from)).map((pt) => [(pt[0] - Date.now()) / HOUR, pt[1]]);
             if (pts.length) {
@@ -190,45 +201,49 @@ mgu.run({
 
         /* ---------- Fill-up ---------- */
         function drawFill(cv, t) {
-            const r = reading(), tank = tankNow(), size = num('tankSize', 60);
+            const r = reading(), tank = tankNow(), size = tankSize(), u = unit(), pn = pumpName();
+            const pnIn = pn === PUMP_NAMES.pump ? 'pump fuel' : pn;          // within a sentence
             const nowE = r ? r.value : num('manualE', 10), target = num('target', 30);
             const e85 = num('e85Share', 85), pump = num('pumpShare', 10);
-            const res = plan({ tank: size, nowL: tank.l, nowE, target, e85, pump });
+            // (planned in the unit shown: its rounding is the unit's)
+            const res = plan({ tank: toUnit(size, u), nowL: toUnit(tank.l, u), nowE, target, e85, pump, pumpName: pnIn });
             const bottom = G.pageBottom(cv);
             const step = (k, by, lo, hi, d) => () => { settings.set(k, Math.max(lo, Math.min(hi, num(k, d) + by))); return render(); };
             const row = (y, label, value, unit, sub, minus, plus, key) => {
                 cv.text(label, 44, y + 30, 24, t.text, { font: 'bold' });
                 if (sub) cv.text(sub, 44, y + 56, 18, t.dim);
-                cv.text(unit, 572, y + 38, 26, t.dim, { align: 'right' });
-                cv.text(String(value), 536, y + 38, 40, t.text, { font: 'num', align: 'right' });
+                cv.text(unit, 536, y + 38, 26, t.dim);
+                cv.text(String(value), 524, y + 38, 40, t.text, { font: 'num', align: 'right' });
                 if (minus) G.button(cv, t, 590, y + 4, 64, 52, '-', minus, { key: key + '-' });
                 if (plus) G.button(cv, t, 666, y + 4, 64, 52, '+', plus, { key: key + '+' });
             };
             G.panel(cv, t, 24, G.TOP, 744, bottom - G.TOP - 8, 'The tank now');
-            row(G.TOP + 50, 'Fuel in the tank', Math.round(tank.l), 'l', tank.demo ? 'sample data, of ' + size + ' l' : tank.live ? 'from the car, of ' + size + ' l' : 'set by hand (the car sent none), of ' + size + ' l',
-                tank.live ? null : () => { handL = Math.max(0, tank.l - 5); return render(); },
-                tank.live ? null : () => { handL = Math.min(size, tank.l + 5); return render(); }, 'fill-l');
+            const of = ', of ' + vol(size) + ' ' + u.name;
+            const stepL = toLitres(u.step, u);
+            row(G.TOP + 50, 'Fuel in the tank', vol(tank.l), u.name, (tank.demo ? 'sample data' : tank.live ? 'from the car' : 'set by hand (the car sent none)') + of,
+                tank.live ? null : () => { handL = Math.max(0, tank.l - stepL); return render(); },
+                tank.live ? null : () => { handL = Math.min(size, tank.l + stepL); return render(); }, 'fill-l');
             row(G.TOP + 140, 'Ethanol in it now', Math.round(nowE), '%', r ? (r.demo ? 'sample data' : 'measured, ' + byKey(r.source).short) : 'set by hand (no reading)',
                 r ? null : step('manualE', -5, 0, 100, 10), r ? null : step('manualE', 5, 0, 100, 10), 'fill-e');
-            row(G.TOP + 230, 'Target', target, '%', 'E30 = 30 % ethanol', step('target', -5, 0, 100, 30), step('target', 5, 0, 100, 30), 'fill-target');
+            row(G.TOP + 230, 'Target', target, '%', 'E' + target + ' = ' + target + ' % ethanol, with a full tank', step('target', -5, 0, 100, 30), step('target', 5, 0, 100, 30), 'fill-target');
             row(G.TOP + 320, 'E85 at the station', e85, '%', 'often 70 - 85 %, less in winter: see the pump\'s label', step('e85Share', -5, 50, 85, 85), step('e85Share', 5, 50, 85, 85), 'fill-e85');
-            cv.text('Pump fuel: ' + pump + ' % ethanol, tank ' + size + ' l (Settings)', 44, G.TOP + 436, 18, t.dim);
+            cv.text(pn + ': ' + pump + ' % ethanol, tank ' + vol(size) + ' ' + u.name + ' (Settings)', 44, G.TOP + 436, 18, t.dim);
 
-            G.panel(cv, t, 784, G.TOP, 792, bottom - G.TOP - 8, 'To fill up' + (res.room > 0 ? ' (' + Math.round(res.room) + ' l)' : ''));
+            G.panel(cv, t, 784, G.TOP, 792, bottom - G.TOP - 8, 'To fill up' + (res.room > 0 ? ' (' + res.room.toFixed(u.dec) + ' ' + u.name + ')' : ''));
             if (res.room <= 0) { cv.text(res.why || 'the tank is full', 808, G.TOP + 120, 28, t.dim, { font: 'bold' }); return; }
             cv.text('E85', 808, G.TOP + 100, 26, t.dim, { font: 'bold', spacing: 1.5 });
             const w1 = cv.text(res.e85L.toFixed(1), 808, G.TOP + 186, 84, t.text, { font: 'num' });
-            cv.text('l', 818 + w1, G.TOP + 186, 32, t.dim);
-            cv.text('PUMP FUEL', 1180, G.TOP + 100, 26, t.dim, { font: 'bold', spacing: 1.5 });
+            cv.text(u.name, 818 + w1, G.TOP + 186, 32, t.dim);
+            cv.text(pn.toUpperCase(), 1180, G.TOP + 100, 26, t.dim, { font: 'bold', spacing: 1.5 });
             const w2 = cv.text(res.pumpL.toFixed(1), 1180, G.TOP + 186, 84, t.text, { font: 'num' });
-            cv.text('l', 1190 + w2, G.TOP + 186, 32, t.dim);
+            cv.text(u.name, 1190 + w2, G.TOP + 186, 32, t.dim);
             cv.text('Ends at ' + res.result + ' % ethanol', 808, G.TOP + 250, 28, res.reachable ? t.text : t.warn, { font: 'bold' });
             if (!res.reachable) cv.text(res.why, 808, G.TOP + 282, 20, t.warn);
             cv.text('Put the E85 in first: it mixes as you fill the rest.', 808, G.TOP + 320, 18, t.dim);
             cv.fillRect(808, G.TOP + 344, 744, 1, withAlpha(t.tick, 0.3));
             cv.text('Full with E85 only', 808, G.TOP + 384, 22, t.dim, { font: 'bold' });
             cv.text('E' + Math.round(res.e85Only), 1552, G.TOP + 384, 26, t.text, { align: 'right', font: 'bold' });
-            cv.text('Full with pump fuel only', 808, G.TOP + 422, 22, t.dim, { font: 'bold' });
+            cv.text('Full with ' + pnIn + ' only', 808, G.TOP + 422, 22, t.dim, { font: 'bold' });
             cv.text('E' + Math.round(res.pumpOnly), 1552, G.TOP + 422, 26, t.text, { align: 'right', font: 'bold' });
         }
 
