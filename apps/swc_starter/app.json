@@ -4,6 +4,7 @@
   "description": "A template app: engine speed on a dial, road speed and the peak rpm since the last reset",
   "version": "0.1.0",
   "vendor": "custom",
+  "license": "GPL-3.0-or-later",
   "loggingId": "OAN1",
   "iconGlyph": "gauge",
   "mguHmi": ["ID7"],

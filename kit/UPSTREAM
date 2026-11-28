@@ -3,3 +3,6 @@ kit/ and deploy/ are copied unchanged from that commit.
 
 Local changes:
 - kit/tools/emu.js: builds with --preview-only when oap-sdk/ is missing, so the emulator runs without BMW's SDK.
+- kit/tools/build.py: package.json "license" comes from app.json "license" (was always UNLICENSED), and the
+  repository's LICENSE and LICENSE.MIT are copied into every app package (the kit's MIT notice travels with
+  the kit runtime the package contains).

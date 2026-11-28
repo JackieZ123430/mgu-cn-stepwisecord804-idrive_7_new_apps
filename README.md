@@ -12,10 +12,8 @@ Apps for the BMW iDrive 7 head unit (MGU), meant to be installed through the
 *Starter Gauge in the live emulator (`node kit/tools/emu.js swc_starter`), on demo data.*
 
 The app kit in `kit/` and the install scripts in `deploy/` are copied from
-[cauliflowermossgrape/idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps)
-(MIT, `LICENSE.MIT`). `kit/UPSTREAM` names the commit and lists the one local change.
-`kit/renderd` and the emulator's draw engine (`kit/emu/wasm`, `kit/emu/web/gfx`) are
-GPL-3.0-or-later and keep their own licence files.
+[cauliflowermossgrape/idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps);
+`kit/UPSTREAM` names the commit and lists the local changes. See [Licence](#licence).
 
 ---
 
@@ -117,14 +115,44 @@ preview (the local change in `kit/UPSTREAM`); upstream it needs the SDK.
 
 ---
 
+## Tests
+
+```sh
+node tests/test_apps.js               # every app in apps/ (or name one: node tests/test_apps.js swc_starter)
+```
+
+For each app it checks `app.json` (id and prefix, a free `loggingId`, version, `mguHmi`, the
+licence, settings' defaults), that its JavaScript parses, that it builds as an offline preview
+with `LICENSE` and `LICENSE.MIT` in the package, and that it starts on the stubbed head unit with
+demo data and draws a frame without crashing. Run it on **Node 8** too (the head unit's Node):
+that catches syntax the car can't run, such as `?.` and `??`.
+
+CI (`.github/workflows/tests.yml`) runs it on Node 8.9.4, 8.16.2 and 22, plus the kit's own
+tests that don't depend on upstream's apps. The kit's other `kit/tools/test_*` files test
+upstream apps (Redline, G-Force, Fault Scanner...) that aren't in this repository, so they fail
+here with "Cannot find module 'apps/...'". That's expected.
+
 ## Next steps
 
 1. **Pick the first real app**: copy `apps/swc_starter/` to `apps/swc_<name>/`, then give it a
    new `id`, `title` and `loggingId` (`OAN2`, ...).
 2. **Extract `oap-sdk` from your car** and build an installable package, or add this repository
    as a Store source and let the car build it.
-3. **Add CI** that runs the kit's tests (`kit/tools/test_*.js`) and a preview build on Node 8.
-4. **Updating the kit:** copy `kit/` and `deploy/` again from a newer upstream commit, then
-   apply the change listed in `kit/UPSTREAM` again.
+3. **Updating the kit:** copy `kit/` and `deploy/` again from a newer upstream commit, then
+   apply the changes listed in `kit/UPSTREAM` again, and run the tests.
+
+## Licence
+
+This repository's own code (`apps/`, `tests/`) is **GPL-3.0-or-later** (`LICENSE`).
+Anything distributed that is built from it must also be open source under the GPL.
+
+Copied parts keep their licences:
+
+- `kit/` and `deploy/`: **MIT**, by cauliflowermossgrape and contributors (`LICENSE.MIT`).
+- Except `kit/renderd` (the GPU renderer, mgu-render by Robert Nisipeanu and IterioDev) and the
+  emulator's draw engine (`kit/emu/wasm`, `kit/emu/web/gfx`): **GPL-3.0-or-later**, with their
+  own licence files. The controller gate `kit/renderd/inputgate` is MIT.
+
+Every app package carries `LICENSE` and `LICENSE.MIT`, because it contains the kit runtime.
 
 Not affiliated with or endorsed by BMW AG.

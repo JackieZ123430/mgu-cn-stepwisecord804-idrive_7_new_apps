@@ -1,0 +1,54 @@
+name: Tests
+
+# No SDK, renderer or car needed: apps build as offline previews and run on the kit's stubbed head unit.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  # Our apps on the Node versions of the head units: their JavaScript must parse and run there.
+  apps-on-car-node:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['8.9.4', '8.16.2']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: node tests/test_apps.js
+
+  # The kit's own tests that don't need the upstream apps (the rest test apps that aren't in this
+  # repository: Redline, G-Force, Fault Scanner...), and our apps on a current Node.
+  kit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node tests/test_apps.js
+      - run: node kit/tools/test_runtime.js
+      - run: node kit/tools/test_dids.js
+      - run: node kit/tools/test_engine.js
+      - run: node kit/tools/test_car_gear.js
+      - run: node kit/tools/test_drivelog.js
+      - run: node kit/tools/test_signals_poll.js
+      - run: node kit/tools/test_safe_boot.js
+      - run: node kit/tools/test_diag_options.js
+      - run: node kit/tools/test_widget_unicode.js
+      - run: node kit/tools/test_zh.js
+      - run: python3 kit/tools/test_fit_to_unit.py
+      - run: python3 kit/tools/test_id8_ui.py
+      - run: python3 kit/tools/test_import_diagnostic_ru.py

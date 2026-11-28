@@ -1,4 +1,5 @@
 'use strict';
+// SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * Starter Gauge - a template to copy for a new app.
  *
