@@ -7,6 +7,7 @@
  *
  *   node tools/cluster_preview.js out.png [full|test] [rpm] [km/h] [gear] [fuel l] [coolant C] [setting=value ...]
  *     design=<id>   one of apps/swc_cluster/themes/<id>.json (default: classic)
+ *     map=1         Maps on cluster running: a made-up map where a design's map window hosts it
  *
  * Not the car: the cluster's renderer (RAMSES) samples and blends much the same, but its colours, gamma and
  * anti-aliasing may differ. The needles are drawn where their animations end.
@@ -21,7 +22,12 @@ const args = process.argv.slice(2);
 const out = args[0] || 'cluster.png', mode = args[1] || 'full';
 const rpm = Number(args[2] || 4200), kmh = Number(args[3] || 120), gear = args[4] || 'G4', fuel = Number(args[5] || 35), coolant = Number(args[6] || 92);
 const sets = {};
-args.slice(7).forEach((a) => { const [k, v] = a.split('='); sets[k] = k === 'design' ? { id: v } : isNaN(Number(v)) ? v : Number(v); });
+let withMap = false;
+args.slice(7).forEach((a) => {
+    const [k, v] = a.split('=');
+    if (k === 'map') withMap = v === '1';
+    else sets[k] = k === 'design' ? { id: v } : isNaN(Number(v)) ? v : Number(v);
+});
 
 /* The stand-in: the client's API, recorded. */
 function recorder() {
@@ -40,7 +46,11 @@ function recorder() {
     cr.set = (ref, o) => Object.assign(cr.items.get(ref).o, o);
     cr.drop = (ref) => cr.items.delete(ref);
     cr.connect = () => {}; cr.close = () => {};
+    cr.hosts = {};
+    cr.host = (into, o) => { cr.hosts[o.target] = Object.assign({ into }, o); return true; };
+    cr.unhost = (target) => { delete cr.hosts[target]; };
     cr.ready = true; cr.backend = 'id7'; cr.targets = 'map:1088x480,panel:1920x720,hud:800x480';
+    cr.hostLayers = true; cr.hostHide = true;
     return cr;
 }
 
@@ -59,9 +69,13 @@ function recorder() {
     handlers['de.bmw.infotainment.vehicle.CDS'].statusEngineTemperature({ temperatureEngineDrive: coolant + 48, temperatureEngineOilDrive: coolant + 48 + 12 });
     handlers['de.bmw.infotainment.vehicle.Vehicle2'].statusCarSpeed2({ speedVehicleCentreOfGravity: Math.round(kmh * 64) });
     handlers['de.bmw.infrastructure.VehicleInformation'].statusGearboxDrive({ statusActualGearDrive: gear, statusActualStageDrive: /^[PRN]$/.test(gear) ? gear : 'D' });
-    handlers['de.bmw.infotainment.KombiIF'].statusRangeTankStatus({ fluidLevelFuelTank: fuel });
+    handlers['de.bmw.infotainment.KombiIF'].statusRangeTankStatus({ fluidLevelFuelTank: fuel, range: 412, mileageKilometre: 48213 });
+    handlers['de.bmw.infrastructure.EnvironmentalInformation'].ExteriorTemperature({ temperatureExterior: (14 + 40) * 2 });
     d.sync();
     if (!d.status().shown) throw new Error('not shown: ' + d.status().why);
+    const host = cr.hosts.map;
+    if (withMap && host && host.shown !== 0) cr.emit('hosting', 'map', { state: 'live' });   // as cluster-render says once the map shows
+    console.log('map: ' + d.status().map);
     const target = d.view.built.target, size = target === 'map' ? [1088, 480] : [1920, 720];
     // the scene, as plain data for the page
     const assets = {}, layers = [];
@@ -78,6 +92,11 @@ function recorder() {
         }
     });
     layers.sort((a, b) => a.order - b.order || a.seq - b.seq);
+    // the map, where cluster-render draws a live host's picture: just under the design's lowest layer over it
+    if (withMap && host && host.shown !== 0 && d.view.mapLive) {
+        layers.unshift({ order: -1, seq: -1, x: host.x, y: host.y, w: host.w, h: host.h, px: host.w / 2, py: host.h / 2, rotate: 0,
+            fs: require('../apps/swc_cluster/shaders').DEMO_MAP, premul: false, uniforms: { u_size: [host.w, host.h] }, binds: {} });
+    }
     const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
     const p = await b.newPage({ viewport: { width: size[0], height: size[1] } });
     await p.setContent('<body style="margin:0;background:#000"><canvas id=c width=' + size[0] + ' height=' + size[1] + '></canvas></body>');

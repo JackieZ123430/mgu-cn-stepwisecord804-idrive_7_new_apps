@@ -6,7 +6,7 @@ Apps for the BMW iDrive 7 head unit (MGU), meant to be installed through the
 | App | Id | Status |
 |---|---|---|
 | [Flex Fuel](#flex-fuel) | `swc_flex` | ethanol content (E%) from a flex fuel kit, fill-up planner, history. Runs in the emulator; **not run on a car yet** |
-| [Cluster](#cluster) | `swc_cluster` | your own gauges on the instrument cluster, in designs you make with the [Cluster designer](#designs); needles animated by the cluster and pointed ahead to keep up with the factory ones; a latency test. Previewed on a computer; **not run on a car yet** |
+| [Cluster](#cluster) | `swc_cluster` | your own gauges on the instrument cluster, in designs you make with the [Cluster designer](#designs) (Cockpit, Classic, Track built in), with the phone's map from Maps on cluster in a map window; needles animated by the cluster and pointed ahead to keep up with the factory ones. Previewed on a computer; **not run on a car yet** |
 
 The app kit in `kit/` and the install scripts in `deploy/` are copied from
 [cauliflowermossgrape/idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps);
@@ -65,12 +65,15 @@ app is open.
 
 ## Cluster
 
+![The Cockpit design with the phone's map between the dials](docs/cluster-cockpit.png)
+
 | Classic | Track |
 |---|---|
 | ![The Classic design](docs/cluster-swc_cluster.png) | ![The Track design](docs/cluster-track.png) |
 
-*Two of the built-in designs on the instrument cluster (1920 × 720), drawn on a computer by
-`tools/cluster_preview.js` with the app's own shaders. The car's renderer may differ a little in colour.*
+*Built-in designs on the instrument cluster (1920 × 720), drawn on a computer by `tools/cluster_preview.js`
+with the app's own shaders: Cockpit (top, with a made-up map where the phone's map shows), Classic and Track.
+The car's renderer may differ a little in colour.*
 
 Your own gauges on the instrument cluster of an iDrive 7 car, in designs you make yourself (see
 [Designs](#designs)): dials, readouts and bars for speed, engine speed, gear, coolant, oil and fuel. It draws
@@ -111,6 +114,24 @@ and within ECE R39's limit (110 % + 4 km/h). Check it against the factory speedo
 (6000-9000 rpm) and red zone (used by dials set to *auto*), fuel tank size, look-ahead, needle drive, and the
 layout (the design chosen, or the latency test). The design is picked on the app's **Design** page.
 
+### The phone's map (Maps on cluster)
+
+[Maps on cluster](https://github.com/robertnisipeanu/idrive-apps) (CarPlay or Android Auto's map on the
+cluster) still works with these designs:
+
+- A design with a **map window** (Cockpit has one) shows the map in it: the app asks cluster-render to host the
+  map there ("hosting from layers"), cluster-render draws it under the design, the background is cut out over it
+  once it shows, and its edges fade into the design. Readouts or dials placed after the window draw over it.
+  Until the map shows (Maps on cluster not installed, no route app on the phone), the window is filled.
+- A design **without** one covers the place the map would show, so the app tells Maps on cluster to draw
+  nothing ("hidden" host), which saves its work; turning the design off gives the map back at once.
+- A design on the **map window only** (Centre Minimal, the latency test) takes the map's place: use one of the
+  others while you want the map.
+
+The app's Cluster page says which of these applies (*Phone map*). Needs cluster-render 0.8.14 or newer (the
+app requires 0.8.15), and a waze-on-cluster that follows hosts (robertnisipeanu's does). Not tested on a car
+yet.
+
 ### Designs
 
 ![The Cluster designer](docs/designer.png)
@@ -119,13 +140,18 @@ layout (the design chosen, or the latency test). The design is picked on the app
 page of yours; share it from its page), or open `docs/designer.html` from this repository in a browser. It runs
 the app's own theme code and shaders, so what it shows is what the cluster draws.
 
-- **Start from** a built-in design (Classic, Track, Centre Minimal) or a blank one; give it a name.
+- **Start from** a built-in design (Classic, Cockpit, Track, Centre Minimal) or a blank one; give it a name.
 - **Draws on** the whole cluster (over the factory gauges) or the map window only (1088 × 480 in the middle,
   the factory dials stay; the cluster needs the map view).
 - **Pieces:** dials (speed, engine speed, coolant, oil or fuel: scale, angles, colours, ticks, numbers, red zone,
-  needle, cap), readouts (speed, engine speed, gear, unit, temperatures, fuel, or your own text) and bars. Click
-  a piece to change it; drag to move, arrow keys nudge; later pieces draw on top.
-- **Pretend car:** sliders for the values, the unit and scales, and a demo drive.
+  needle with glow and a start ring, cap), readouts (speed, engine speed, gear, unit, temperatures, outside
+  temperature, fuel, range, odometer, clock, or your own text), bars, arc gauges, and a map window. Click a
+  piece to change it; drag to move, arrow keys nudge; later pieces draw on top.
+- **Cockpit** is in the style of a virtual cockpit: two large dials with thin red glowing needles and digital
+  speed and gear in their centres, the map between them, arc gauges for coolant and fuel, and outside
+  temperature, clock and odometer below. (In the style only: no carmaker's name, logo or typeface.)
+- **Pretend car:** sliders for the values, the unit and scales, *Map running* (a made-up map in the window),
+  and a demo drive.
 - It tells you what it had to fix, and keeps you within cluster-render's limits (24 pieces, 60 layers).
 
 **Putting a design on the car:** press **Copy** (or **Download .json**), then on GitHub open

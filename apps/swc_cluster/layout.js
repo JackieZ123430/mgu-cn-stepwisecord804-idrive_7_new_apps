@@ -4,17 +4,21 @@
  * what each needle, readout and bar shows. The car app (cluster.js) and the designer page (tools/designer) both use
  * it, so the designer shows what the cluster will.
  *
- *   compile(theme, env) -> { target, size: [w, h], layers: [spec] }      theme: normalize()d
+ *   compile(theme, env) -> { target, size: [w, h], layers: [spec], map }      theme: normalize()d
+ *     map: where the phone's map is hosted (a map window piece): { x, y, w, h, src_x, src_y, src_w, src_h }, or null
  *     env: { unit: 'kmh' | 'mph', speedMax, tachMax, redline, tankSize }  (the app's settings)
  *     spec: { shader: 'DIAL' | 'NEEDLE' | ..., klass, z, x, y, w, h, px?, py?, rotate?, uniforms, binds?, role?, piece? }
  *       piece: the index of the theme piece it draws (the designer selects and drags by it)
- *       role: { needle: value, min, max, start, sweep } | { text: value, cells, align, text } | { bar: value, ... }
+ *       role: { needle: value, min, max, start, sweep } | { text: value, cells, align, text } | { bar: value, ... } (bars
+ *       and arcs) | { background: true } | { map: true } (the hole and the window, switched on while the map shows)
  *   valueOf(name, values)                  a dial's value (speed in the unit shown, rpm, coolant, oil, fuel %)
  *   textCodes(role, values, env)           the glyph codes of a readout now (12 numbers)
  *   barState(role, values) -> { level, color }
  *   CHARS, ATLAS                            the glyph atlas (glyphs.wad, drawn by tools/make_cluster_art.js)
  *
- *   values: { speed (shown, in the unit), rpm, gear ('D4', 'P', ...), coolant, oil (°C), fuelL (l) }
+ *   values: { speed (shown, in the unit), rpm, gear ('D4', 'P', ...), coolant, oil, outside (°C), fuelL (l),
+ *             range, odometer (km), clock ('14:05') }
+ *   MAP_SIZE    the map's own picture (cluster-render's map target), the most a window shows of it
  */
 (function (root, factory) {
     if (typeof module === 'object' && module.exports) module.exports = factory(require('./theme'));
@@ -25,8 +29,10 @@
     const ATLAS = { cellW: 64, cellH: 96, cols: 32, rows: 3 };
     const ASPECT = ATLAS.cellW / ATLAS.cellH;
     const KLASS = 'content';
+    const MAP_SIZE = [1088, 480];
+    const KM_PER_MI = 1.609344;
     // how much of a glyph's cell a readout shows: digits close together; °, % and letters need more of it
-    const CROP = { speed: 0.72, rpm: 0.72, coolant: 0.85, oil: 0.85, fuel: 0.88, fuelL: 0.85, gear: 0.82, letters: 0.9 };
+    const CROP = { speed: 0.72, rpm: 0.72, coolant: 0.85, oil: 0.85, outside: 0.85, fuel: 0.88, fuelL: 0.85, gear: 0.82, clock: 0.8, letters: 0.9 };
 
     function codeOf(ch) { const i = CHARS.indexOf(ch); return i < 0 ? 0 : i; }
 
@@ -75,12 +81,38 @@
             binds: { u_glyphs: 'glyphs' }, role };
     }
 
+    /* A bar's or an arc's role: its value's range and warnings (auto from the value and the settings). */
+    function gaugeRole(p, env) {
+        const auto = (x, d) => (x === 'auto' ? d : x);
+        const R0 = { fuel: [0, 1, 0.12, null], coolant: [50, 130, 70, 118], oil: [50, 150, null, 135],
+            rpm: [0, env.tachMax || 8000, null, env.redline || null], speed: [0, env.speedMax || 260, null, null] }[p.value];
+        return { bar: p.value, min: auto(p.min, R0[0]), max: auto(p.max, R0[1]), low: auto(p.low, R0[2]), high: auto(p.high, R0[3]),
+            color: T.color(p.color), lowColor: T.color(p.lowColor), highColor: T.color(p.highColor) };
+    }
+
+    /* The part of the map's picture a window shows: its middle, in the window's proportions (filling it). */
+    function mapPart(w, h) {
+        let sw = MAP_SIZE[0], sh = Math.round(MAP_SIZE[0] * h / w);
+        if (sh > MAP_SIZE[1]) { sh = MAP_SIZE[1]; sw = Math.round(MAP_SIZE[1] * w / h); }
+        sw = Math.max(64, sw); sh = Math.max(32, sh);
+        return { src_x: Math.round((MAP_SIZE[0] - sw) / 2), src_y: Math.round((MAP_SIZE[1] - sh) / 2), src_w: sw, src_h: sh };
+    }
+
     function compile(theme, env) {
         env = env || {};
         const size = T.SIZES[theme.target] || T.SIZES.panel, layers = [];
         const bg = theme.background;
+        const win = theme.pieces.filter((p) => p.type === 'map')[0];
+        let map = null, hole = [0, 0, 0, 0];
+        if (win) {
+            const w = Math.round(win.w), h = Math.round(win.h);
+            map = Object.assign({ x: Math.round(win.x - w / 2), y: Math.round(win.y - h / 2), w, h }, mapPart(w, h));
+            hole = [map.x, map.y, map.w, map.h];
+        }
         layers.push({ shader: 'BACKGROUND', klass: 'ambient', z: 0, x: 0, y: 0, w: size[0], h: size[1],
-            uniforms: { u_top: T.color(bg.top), u_bottom: T.color(bg.bottom), u_glow: T.color(bg.glow) } });
+            uniforms: { u_top: T.color(bg.top), u_bottom: T.color(bg.bottom), u_glow: T.color(bg.glow), u_size: [size[0], size[1]],
+                u_hole: hole, u_holer: [win ? win.radius : 0, 0, 0] },
+            role: { background: true } });
         theme.pieces.forEach((p, i) => {
             const z = 1 + i * 4;
             if (p.type === 'dial') {
@@ -111,10 +143,11 @@
                 const cap = caption(p, env, sc);
                 if (cap) layers.push(textSpec(p.x, p.y + p.captionY * R, p.captionSize * S, Array.from(cap).length, CROP.letters, p.captionColor, z + 1,
                     { text: 'static', cells: Array.from(cap).length, align: 'center', textValue: cap }));
-                const len = p.needleLength * R, tail = p.needleTail * R, w = p.needleWidth, h = Math.round(len + tail);
+                const len = p.needleLength * R, tail = p.needleTail * R, w = Math.round(p.needleWidth + 2 * p.needleGlow), h = Math.round(len + tail);
                 layers.push({ shader: 'NEEDLE', klass: KLASS, z: z + 2, x: Math.round(p.x - w / 2), y: Math.round(p.y - len), w, h,
                     px: w / 2, py: Math.round(len), rotate: p.start,
-                    uniforms: { u_color: T.color(p.needleColor), u_shape: [p.needleTip, p.needleShine], u_size: [w, h], u_pivot: [Math.round(len)] },
+                    uniforms: { u_color: T.color(p.needleColor), u_shape: [p.needleTip, p.needleShine], u_size: [w, h], u_pivot: [Math.round(len)],
+                        u_line: [p.needleWidth, p.needleGlow, Math.round(p.needleInner * R)] },
                     role: { needle: p.value, min: sc.min, max: sc.max, start: p.start, sweep: p.sweep } });
                 if (p.capSize > 0) {
                     const c = Math.max(2, Math.round(p.capSize * S));
@@ -126,20 +159,30 @@
                 layers.push(textSpec(p.x, p.y, p.height, p.cells, crop, p.color, z,
                     { text: p.value, cells: p.cells, align: p.align, textValue: p.text }));
             } else if (p.type === 'bar') {
-                const auto = (x, d) => (x === 'auto' ? d : x);
-                const R0 = { fuel: [0, 1, 0.12, null], coolant: [50, 130, 70, 118], oil: [50, 150, null, 135],
-                    rpm: [0, env.tachMax || 8000, null, env.redline || null], speed: [0, env.speedMax || 260, null, null] }[p.value];
                 layers.push({ shader: 'BAR', klass: KLASS, z, x: Math.round(p.x - p.w / 2), y: Math.round(p.y - p.h / 2), w: p.w, h: p.h,
                     uniforms: { u_level: [0], u_color: T.color(p.color), u_track: T.color(p.track), u_size: [p.w, p.h] },
-                    role: { bar: p.value, min: auto(p.min, R0[0]), max: auto(p.max, R0[1]), low: auto(p.low, R0[2]), high: auto(p.high, R0[3]),
-                        color: T.color(p.color), lowColor: T.color(p.lowColor), highColor: T.color(p.highColor) } });
+                    role: gaugeRole(p, env) });
+            } else if (p.type === 'arc') {
+                const S = Math.ceil(2 * (p.radius + p.width / 2) + 4);
+                layers.push({ shader: 'ARC', klass: KLASS, z, x: Math.round(p.x - S / 2), y: Math.round(p.y - S / 2), w: S, h: S,
+                    uniforms: { u_size: [S, S], u_arc: [p.start, p.sweep, p.radius, p.width], u_level: [0], u_color: T.color(p.color), u_track: T.color(p.track) },
+                    role: gaugeRole(p, env) });
+            } else if (p.type === 'map') {
+                // the window: its edge fading into the background's colour there, a frame; filled until the map shows
+                const m = Math.ceil(p.frameWidth / 2) + 2, x = map.x - m, y = map.y - m, w = map.w + 2 * m, h = map.h + 2 * m;
+                const top = T.color(bg.top), bot = T.color(bg.bottom), k = Math.max(0, Math.min(1, (map.y + map.h / 2) / size[1]));
+                const fadec = top.map((c, j) => c + (bot[j] - c) * k);
+                layers.push({ shader: 'MAPWIN', klass: KLASS, z, x, y, w, h,
+                    uniforms: { u_size: [w, h], u_rect: [m, m, map.w, map.h], u_win: [p.radius, p.fade, p.frameWidth, 0], u_fill: T.color(p.fill),
+                        u_fadec: fadec, u_frame: T.color(p.frame) },
+                    role: { map: true } });
             }
         });
         // which piece each layer draws: from its z (1 + 4 x the piece's index, + 0..3)
         layers.forEach((l) => { if (l.klass !== 'ambient') l.piece = Math.floor((l.z - 1) / 4); });
         // a static text's codes now (the others are set as values come)
         layers.forEach((l) => { if (l.role && l.role.text === 'static') l.uniforms.u_text = codes(l.role.textValue, l.role.cells, l.role.align); });
-        return { target: theme.target, size, layers };
+        return { target: theme.target, size, layers, map };
     }
 
     function valueOf(name, v) {
@@ -160,6 +203,13 @@
             case 'coolant': case 'oil': s = n(v[role.text]) ? Math.round(v[role.text]) + '°' : '--'; break;
             case 'fuel': s = n(v.fuel) ? Math.round(v.fuel * 100) + '%' : '--'; break;
             case 'fuelL': s = n(v.fuelL) ? Math.round(v.fuelL) + 'l' : '--'; break;
+            case 'outside': s = n(v.outside) ? Math.round(v.outside) + '\u00b0C' : '--'; break;
+            case 'range': case 'odometer': {
+                const mi = env && env.unit === 'mph', x = v[role.text];
+                s = n(x) ? Math.round(mi ? x / KM_PER_MI : x) + (mi ? ' mi' : ' km') : '--';
+                break;
+            }
+            case 'clock': s = v.clock || '--:--'; break;
             default: s = '';
         }
         return codes(s, role.cells, role.align);
@@ -173,5 +223,5 @@
         return { level: Math.round(level * 200) / 200, color };
     }
 
-    return { compile, codes, codeOf, valueOf, textCodes, barState, scale, CHARS, ATLAS };
+    return { compile, codes, codeOf, valueOf, textCodes, barState, scale, mapPart, CHARS, ATLAS, MAP_SIZE };
 }));

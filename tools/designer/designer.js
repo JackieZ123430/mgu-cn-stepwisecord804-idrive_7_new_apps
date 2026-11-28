@@ -33,14 +33,17 @@
         needleShine: 'Needle shine', capColor: 'Cap', capRim: 'Cap rim', capSize: 'Cap size', text: 'Text', height: 'Height', cells: 'Characters',
         align: 'Align', color: 'Colour', tight: 'Digits close together', w: 'Width', h: 'Height', track: 'Track', low: 'Warn below',
         lowColor: 'Below colour', high: 'Warn above', highColor: 'Above colour', top: 'Top', bottom: 'Bottom', glow: 'Glow',
+        radius: 'Radius', width: 'Width', fade: 'Edge fade', fill: 'Without a map', frame: 'Frame', frameWidth: 'Frame width',
+        needleInner: 'Needle starts at', needleGlow: 'Needle glow',
     };
     const VALUE_NAMES = { speed: 'speed', rpm: 'engine speed', coolant: 'coolant °C', oil: 'oil °C', fuel: 'fuel %', fuelL: 'fuel litres',
-        gear: 'gear', unit: 'speed unit', static: 'fixed text' };
-    const TYPE_NAMES = { dial: 'Dial', text: 'Readout', bar: 'Bar' };
+        gear: 'gear', unit: 'speed unit', outside: 'outside °C', range: 'range', odometer: 'odometer', clock: 'clock', static: 'fixed text' };
+    const TYPE_NAMES = { dial: 'Dial', text: 'Readout', bar: 'Bar', arc: 'Arc', map: 'Map window' };
 
     /* ---------- the design ---------- */
     let raw = null, sel = -1, compiled = null, problems = [];
-    const sim = { rpm: 4200, kmh: 120, gear: 'D4', fuel: 58, coolant: 92, oil: 104, unit: 'kmh', speedMax: 260, tachMax: 8000, redline: 7000, tank: 60, demo: false };
+    const sim = { rpm: 4200, kmh: 120, gear: 'D4', fuel: 58, coolant: 92, oil: 104, outside: 14, unit: 'kmh', speedMax: 260, tachMax: 8000, redline: 7000,
+        tank: 60, demo: false, map: true };
     const clone = (x) => JSON.parse(JSON.stringify(x));
 
     function env() {
@@ -48,8 +51,10 @@
     }
     function values() {
         const ind = sim.kmh <= 0 ? 0 : sim.kmh * 1.03 + 1;            // the app's default speedometer (driver.js indicated)
+        const d = new Date(), two = (n) => (n < 10 ? '0' : '') + n;
         return { speed: sim.unit === 'mph' ? ind / 1.609344 : ind, rpm: sim.rpm, gear: sim.gear, coolant: sim.coolant, oil: sim.oil,
-            fuel: sim.fuel / 100, fuelL: sim.fuel / 100 * sim.tank };
+            fuel: sim.fuel / 100, fuelL: sim.fuel / 100 * sim.tank, outside: sim.outside, range: 412, odometer: 48213,
+            clock: two(d.getHours()) + ':' + two(d.getMinutes()) };
     }
 
     /** The design without what equals the defaults: the file stays short and readable. */
@@ -120,12 +125,20 @@
         gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
         gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         const layers = compiled.layers.slice().sort((a, b) => (a.klass === 'ambient' ? -1 : 0) - (b.klass === 'ambient' ? -1 : 0) || a.z - b.z);
+        // Maps on cluster, made up: drawn where cluster-render draws a live host's picture, under the design's layers
+        const mapLive = !!(compiled.map && sim.map);
+        if (mapLive) {
+            const m = compiled.map;
+            layers.unshift({ shader: 'DEMO_MAP', x: m.x, y: m.y, w: m.w, h: m.h, uniforms: { u_size: [m.w, m.h] } });
+        }
         layers.forEach((l) => {
             const pr = program(l.shader);
             gl.useProgram(pr.p);
             const u = Object.assign({}, l.uniforms);
             let rotate = l.rotate || 0;
             const r = l.role;
+            if (mapLive && r && r.background) u.u_holer = [l.uniforms.u_holer[0], 0, 1];
+            if (mapLive && r && r.map) u.u_win = l.uniforms.u_win.slice(0, 3).concat([1]);
             if (r && r.needle) {
                 const x = L.valueOf(r.needle, v);
                 const f = x === null ? 0 : Math.max(0, Math.min(1, (x - r.min) / (r.max - r.min)));
@@ -226,6 +239,7 @@
 
     /* ---------- pieces ---------- */
     function describe(p) {
+        if (p.type === 'map') return 'Map window';
         if (p.type === 'text' && p.value === 'static') return 'Readout · "' + (p.text || '') + '"';
         return (TYPE_NAMES[p.type] || p.type) + ' · ' + (VALUE_NAMES[p.value] || p.value || '');
     }
@@ -241,7 +255,14 @@
         const size = compiled ? compiled.size : [1920, 720];
         const p = { dial: { type: 'dial', value: 'rpm', x: size[0] / 2, y: size[1] / 2, size: 400 },
             text: { type: 'text', value: 'static', text: 'TEXT', x: size[0] / 2, y: size[1] / 2, height: 60, cells: 4, align: 'center', tight: false },
-            bar: { type: 'bar', value: 'fuel', x: size[0] / 2, y: size[1] / 2, w: 400, h: 16 } }[type];
+            bar: { type: 'bar', value: 'fuel', x: size[0] / 2, y: size[1] / 2, w: 400, h: 16 },
+            arc: { type: 'arc', value: 'fuel', x: size[0] / 2, y: size[1] / 2, radius: 200, width: 12, start: -60, sweep: 120 },
+            map: { type: 'map', x: size[0] / 2, y: size[1] / 2, w: 900, h: 520 } }[type];
+        if (type === 'map') {
+            if (raw.target === 'map') { note('A map window goes on a design for the whole cluster (Draws on)'); return; }
+            const had = (raw.pieces || []).findIndex((q) => q.type === 'map');
+            if (had >= 0) { sel = had; listPieces(); fields(); overlay(); note('A design has one map window: here it is'); return; }
+        }
         raw.pieces = raw.pieces || [];
         raw.pieces.push(p);
         sel = raw.pieces.length - 1;
@@ -344,13 +365,16 @@
             return h('label', { class: 'sim' }, [h('span', { text: label }), s]);
         };
         [slider('rpm', 'Engine speed', 0, 9000, 10), slider('kmh', 'Speed (true km/h)', 0, 330), slider('fuel', 'Fuel %', 0, 100),
-            slider('coolant', 'Coolant °C', 30, 140), slider('oil', 'Oil °C', 30, 160),
+            slider('coolant', 'Coolant °C', 30, 140), slider('oil', 'Oil °C', 30, 160), slider('outside', 'Outside °C', -20, 45),
             choose('gear', 'Gear', [['P', 'P'], ['R', 'R'], ['N', 'N']].concat([1, 2, 3, 4, 5, 6, 7, 8].map((g) => ['D' + g, 'D' + g]))),
             choose('unit', 'Unit', [['kmh', 'km/h'], ['mph', 'mph']], true),
             choose('speedMax', 'Speedometer to', [[260, '260 km/h'], [330, '330 km/h'], [160, '160 mph'], [200, '200 mph']], true),
             choose('tachMax', 'Rev counter to', [[6000, '6000'], [7000, '7000'], [8000, '8000'], [9000, '9000']], true),
             choose('redline', 'Red from', [[0, 'none'], [5000, '5000'], [5500, '5500'], [6000, '6000'], [6500, '6500'], [7000, '7000'], [7200, '7200'], [7500, '7500'], [8000, '8000']], true),
         ].forEach((e) => box.appendChild(e));
+        const map = h('input', { type: 'checkbox', id: 'sim-map', checked: sim.map });
+        map.addEventListener('change', () => { sim.map = map.checked; redraw(); });
+        box.appendChild(h('label', { class: 'sim' }, [h('span', { text: 'Map running' }), map]));
         const demo = h('input', { type: 'checkbox', id: 'sim-demo' });
         demo.addEventListener('change', () => { sim.demo = demo.checked; if (sim.demo) tick(); });
         box.appendChild(h('label', { class: 'sim' }, [h('span', { text: 'Demo drive' }), demo]));
@@ -414,6 +438,8 @@
         $('#add-dial').addEventListener('click', () => addPiece('dial'));
         $('#add-text').addEventListener('click', () => addPiece('text'));
         $('#add-bar').addEventListener('click', () => addPiece('bar'));
+        $('#add-arc').addEventListener('click', () => addPiece('arc'));
+        $('#add-map').addEventListener('click', () => addPiece('map'));
         $('#up').addEventListener('click', () => movePiece(-1));
         $('#down').addEventListener('click', () => movePiece(1));
         $('#dup').addEventListener('click', duplicate);

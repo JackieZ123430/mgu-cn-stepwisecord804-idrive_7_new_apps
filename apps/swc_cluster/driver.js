@@ -79,7 +79,8 @@ class Driver {
         this.now = o.now || Date.now;
         this.rpm = new Predictor({ tauMs: 80, maxDelta: 1500, deadband: 25 });
         this.kmh = new Predictor({ tauMs: 120, maxDelta: 20, deadband: 0.3 });
-        this.v = { gear: undefined, stage: undefined, coolant: null, oil: null, fuelL: null };
+        this.v = { gear: undefined, stage: undefined, coolant: null, oil: null, fuelL: null, outside: null, range: null, odometer: null };
+        this.mapState = null;     // cluster-render's hosting event for the map: { state, reason }
         this.rates = { rpm: new Rate(this.now), speed: new Rate(this.now), sent: new Rate(this.now) };
         this.panic = false;
         this.cr = null;
@@ -116,8 +117,16 @@ class Driver {
             },
         });
         w('de.bmw.infotainment.KombiIF', {
-            statusRangeTankStatus: (v) => { const l = v && Number(v.fluidLevelFuelTank); if (isFinite(l) && l > 0 && l < 255) this.v.fuelL = l; },
+            statusRangeTankStatus: (v) => {
+                const l = v && Number(v.fluidLevelFuelTank), r = v && v.range, m = v && v.mileageKilometre;
+                if (isFinite(l) && l > 0 && l < 255) this.v.fuelL = l;
+                if (typeof r === 'number' && r >= 0 && r < 4095) this.v.range = r;
+                if (typeof m === 'number' && m >= 0 && m < 16777215) this.v.odometer = m;
+            },
         }, { pollMs: 10000 });
+        w('de.bmw.infrastructure.EnvironmentalInformation', {
+            ExteriorTemperature: (v) => { const r = v && v.temperatureExterior; if (typeof r === 'number' && r !== 255) this.v.outside = r * 0.5 - 40; },
+        });
         if (this.o.onPanic) this.o.onPanic((on) => { this.panic = !!on; this.sync(); });
         this.settings.onChange((k) => { if (LAYOUT_KEYS.indexOf(k) >= 0) this.rebuild = true; this.sync(); });
         this.timer = setInterval(() => this.sync(), 250);
@@ -191,9 +200,12 @@ class Driver {
         const g = this.v.gear, s = this.v.stage;
         const gear = s === 'P' || s === 'R' || s === 'N' ? s : g === -1 ? 'R' : g === 0 ? 'N' : g > 0 ? 'D' + g : s || '';
         const tank = this.env().tankSize;
+        const d = new Date(this.now()), two = (n) => (n < 10 ? '0' : '') + n;
         return {
             speed: this.kmh.value === null ? null : this.shown(this.kmh.value), rpm: this.rpm.value, gear,
             coolant: this.v.coolant, oil: this.v.oil, fuelL: this.v.fuelL, fuel: this.v.fuelL === null ? null : Math.min(1, this.v.fuelL / tank),
+            outside: this.v.outside, range: this.v.range, odometer: this.v.odometer,
+            clock: two(d.getHours()) + ':' + two(d.getMinutes()),        // the head unit's own time
         };
     }
 
@@ -266,6 +278,12 @@ class Driver {
         this.cr.on('ready', () => { this.log.info('cluster-render: ready (' + this.cr.backend + ', ' + this.cr.targets + ')'); this.sync(); });
         this.cr.on('target', (name, state, holder, reason) => { this.events.target = name + ' ' + state + (reason ? ' (' + reason + ')' : ''); });
         this.cr.on('budget', (cap) => { this.events.budget = cap + ' KB/s'; });
+        this.cr.on('hosting', (target, ev) => {
+            if (target !== 'map') return;
+            this.mapState = { state: ev && ev.state, reason: ev && ev.reason };
+            if (this.view) this.view.setMapLive(ev && ev.state === 'live');
+            this.log.info('map: ' + (ev && ev.state) + (ev && ev.reason ? ' (' + ev.reason + ')' : ''));
+        });
         this.cr.on('refused', (op, ref, reason) => { this.events.problem = op + ' refused: ' + reason; this.log.warn('cluster-render refused ' + op + ' ' + ref + ': ' + reason); });
         this.cr.on('layer', (ref, state, reason) => { if (state === 'error') { this.events.problem = 'layer ' + ref + ': ' + reason; this.log.warn('cluster-render layer ' + ref + ' error: ' + reason); } });
         this.cr.connect();
@@ -277,6 +295,19 @@ class Driver {
         this.cr.close();          // closing the socket takes this app's layers away too
         this.cr = null;
         this.view = null;
+        this.mapState = null;
+    }
+
+    /** The phone's map (Maps on cluster) with this design: for the page. */
+    mapStatus() {
+        const v = this.view;
+        if (!v || !v.built) return null;
+        if (v.built.target === 'map') return 'this design takes the map\'s place';
+        if (v.map === 'hidden') return 'hidden: this design has no map window';
+        if (v.map !== 'window') return 'not shown: needs cluster-render 0.8.14 or newer';
+        if (v.mapLive) return 'in the map window';
+        const r = this.mapState && this.mapState.reason;
+        return 'window ready, no map yet' + (r ? ' (' + r + ')' : ' (Maps on cluster running?)');
     }
 
     status() {
@@ -287,7 +318,8 @@ class Driver {
             design: cur ? { id: cur.id, name: cur.name, problems: cur.problems } : null,
             connected: !!(this.cr && this.cr.ready), backend: this.cr ? this.cr.backend : '', targets: this.cr ? this.cr.targets : '',
             rpm: r(this.rpm.value), kmh: this.kmh.value, shownSpeed: this.kmh.value === null ? null : Math.round(this.shown(this.kmh.value)),
-            gear: this.v.gear, stage: this.v.stage, coolant: this.v.coolant, oil: this.v.oil, fuelL: this.v.fuelL,
+            gear: this.v.gear, stage: this.v.stage, coolant: this.v.coolant, oil: this.v.oil, fuelL: this.v.fuelL, outside: this.v.outside,
+            map: this.mapStatus(),
             rpmHz: this.rates.rpm.perSec(), speedHz: this.rates.speed.perSec(),
             rpmInterval: r(this.rpm.interval), speedInterval: r(this.kmh.interval),
             sentPerSec: this.rates.sent.perSec(),

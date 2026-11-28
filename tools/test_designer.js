@@ -69,6 +69,23 @@ const T = require('../apps/swc_cluster/theme');
     // Copy without clipboard rights: the text is shown to copy by hand
     await p.click('#copy');
     await p.waitForTimeout(300);
+    // the Cockpit: a map window, the map shown in it (made up), arcs; one map window a design
+    await p.selectOption('#template', 'cockpit');
+    await p.click('#ask-yes');
+    await p.waitForTimeout(300);
+    const cock = await p.evaluate(() => ({ map: window.SwcDesigner.compiled.map, arcs: window.SwcDesigner.raw.pieces.filter((x) => x.type === 'arc').length }));
+    check(cock.map && cock.map.w === 900 && cock.map.src_h === 480 && cock.arcs === 2, 'Cockpit: map window ' + JSON.stringify(cock.map));
+    const mapPx = await p.evaluate(() => {
+        const c = document.getElementById('cluster'), g = c.getContext('webgl'), m = window.SwcDesigner.compiled.map, px = new Uint8Array(4);
+        g.readPixels(Math.round(m.x + m.w / 2), Math.round(c.height - (m.y + m.h * 0.3)), 1, 1, g.RGBA, g.UNSIGNED_BYTE, px);
+        return Array.from(px);
+    });
+    check(mapPx[0] + mapPx[1] + mapPx[2] > 60, 'the made-up map shows through the window: ' + mapPx);
+    const n0 = await p.evaluate(() => window.SwcDesigner.raw.pieces.length);
+    await p.click('#add-map');
+    check((await p.evaluate(() => window.SwcDesigner.raw.pieces.length)) === n0, 'one map window a design');
+    await p.click('#add-arc');
+    check((await p.evaluate(() => window.SwcDesigner.raw.pieces.slice(-1)[0].type)) === 'arc', 'add an arc');
     if (process.argv[2]) await p.screenshot({ path: process.argv[2] });
     check(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
     await b.close();

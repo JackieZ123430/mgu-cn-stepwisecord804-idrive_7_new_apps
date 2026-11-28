@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "name": "Cockpit",
+  "target": "panel",
+  "background": { "top": "#000000", "bottom": "#04060a", "glow": "#0c121c55" },
+  "pieces": [
+    { "type": "map", "x": 960, "y": 330, "w": 900, "h": 520, "radius": 32, "fade": 110, "fill": "#05080d" },
+    { "type": "dial", "value": "speed", "x": 330, "y": 360, "size": 600, "face": "#020305e6", "ring": "#1d222c", "ringWidth": 2,
+      "ringRadius": 0.985, "tickColor": "#f2f4f8", "minorColor": "#6c7587", "tickWidth": 3, "minorWidth": 2, "tickOuter": 0.965,
+      "tickLength": 0.075, "minorLength": 0.04, "labelColor": "#e9edf3", "labelRadius": 0.8, "caption": "", "red": false,
+      "needleColor": "#ff2416", "needleWidth": 6, "needleLength": 0.965, "needleTail": 0, "needleInner": 0.4, "needleGlow": 12,
+      "needleTip": 0.6, "needleShine": 0, "capSize": 0 },
+    { "type": "dial", "value": "rpm", "x": 1590, "y": 360, "size": 600, "face": "#020305e6", "ring": "#1d222c", "ringWidth": 2,
+      "ringRadius": 0.985, "tickColor": "#f2f4f8", "minorColor": "#6c7587", "tickWidth": 3, "minorWidth": 2, "tickOuter": 0.965,
+      "tickLength": 0.075, "minorLength": 0.04, "labelColor": "#e9edf3", "labelRadius": 0.8, "labelSize": 0.07, "caption": "",
+      "red": "redline", "redColor": "#ff2416b3", "redInner": 0.935, "redOuter": 0.965,
+      "needleColor": "#ff2416", "needleWidth": 6, "needleLength": 0.965, "needleTail": 0, "needleInner": 0.4, "needleGlow": 12,
+      "needleTip": 0.6, "needleShine": 0, "capSize": 0 },
+    { "type": "text", "value": "speed", "x": 330, "y": 350, "height": 120, "cells": 3, "align": "center", "color": "#ffffff" },
+    { "type": "text", "value": "unit", "x": 330, "y": 432, "height": 32, "cells": 4, "align": "center", "color": "#8f98a8", "tight": false },
+    { "type": "text", "value": "gear", "x": 1590, "y": 350, "height": 120, "cells": 2, "align": "center", "color": "#ffffff" },
+    { "type": "text", "value": "static", "text": "1/min ×1000", "x": 1590, "y": 432, "height": 26, "cells": 11, "align": "center", "color": "#8f98a8", "tight": false },
+    { "type": "arc", "value": "coolant", "x": 330, "y": 360, "radius": 262, "width": 8, "start": 148, "sweep": 64,
+      "color": "#e9edf3", "track": "#1d222c", "lowColor": "#4f8cff", "highColor": "#ff2416" },
+    { "type": "text", "value": "static", "text": "°C", "x": 330, "y": 640, "height": 26, "cells": 2, "align": "center", "color": "#8f98a8", "tight": false },
+    { "type": "arc", "value": "fuel", "x": 1590, "y": 360, "radius": 262, "width": 8, "start": 212, "sweep": -64,
+      "color": "#e9edf3", "track": "#1d222c" },
+    { "type": "text", "value": "fuel", "x": 1590, "y": 640, "height": 26, "cells": 4, "align": "center", "color": "#8f98a8" },
+    { "type": "text", "value": "outside", "x": 760, "y": 688, "height": 30, "cells": 5, "align": "center", "color": "#c9ced8" },
+    { "type": "text", "value": "clock", "x": 960, "y": 688, "height": 34, "cells": 5, "align": "center", "color": "#ffffff" },
+    { "type": "text", "value": "odometer", "x": 1180, "y": 688, "height": 30, "cells": 9, "align": "center", "color": "#c9ced8" }
+  ]
+}

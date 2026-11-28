@@ -64,6 +64,9 @@ function fakeCr() {
     cr.effect = (o) => { cr.calls.push(['effect', o]); return ++ref; };
     cr.animate = (r, o) => { cr.calls.push(['animate', r, o]); return o.anim || ++anim; };
     cr.connect = () => { cr.calls.push(['connect']); };
+    cr.host = (into, o) => { cr.calls.push(['host', into, o]); return true; };
+    cr.unhost = (target) => { cr.calls.push(['unhost', target]); };
+    cr.hostLayers = true; cr.hostHide = true;
     cr.ready = false; cr.backend = 'id7'; cr.targets = 'map:1088x480,panel:1920x720,hud:800x480';
     cr.count = (op) => cr.calls.filter((c) => c[0] === op).length;
     cr.last = (op) => cr.calls.filter((c) => c[0] === op).pop();
@@ -203,6 +206,33 @@ test('layout: readouts and bars from the values', () => {
     eq(L.barState(cool, { coolant: 90 }).level, 0.5);
     eq(L.barState(cool, {}), null);
 });
+test('layout: a map window: the rect hosted, the middle of the map in its proportions, the background\'s hole; arcs; needles', () => {
+    const t = T.normalize({ pieces: [{ type: 'map', x: 960, y: 330, w: 900, h: 520, radius: 20 },
+        { type: 'arc', value: 'coolant', x: 300, y: 360, radius: 250, width: 10, start: 150, sweep: -60 },
+        { type: 'dial', value: 'rpm', needleWidth: 6, needleGlow: 12, needleInner: 0.4, size: 600 }] }).theme;
+    const c = L.compile(t, ENV);
+    eq(c.map, { x: 510, y: 70, w: 900, h: 520, src_x: 129, src_y: 0, src_w: 831, src_h: 480 });
+    near(c.map.src_w / c.map.src_h, 900 / 520, 0.01, 'the map not stretched');
+    eq(L.mapPart(1088, 300), { src_x: 0, src_y: 90, src_w: 1088, src_h: 300 }, 'a wide window: the middle rows');
+    const bg = c.layers[0];
+    eq([bg.uniforms.u_hole, bg.uniforms.u_holer], [[510, 70, 900, 520], [20, 0, 0]], 'the hole, off until the map shows');
+    const win = c.layers.filter((l) => l.shader === 'MAPWIN')[0];
+    ok(win && win.role.map && win.uniforms.u_win[3] === 0);
+    const arc = c.layers.filter((l) => l.shader === 'ARC')[0];
+    eq(arc.uniforms.u_arc, [150, -60, 250, 10]);
+    eq(L.barState(arc.role, { coolant: 90 }).level, 0.5, 'an arc fills like a bar');
+    const nd = c.layers.filter((l) => l.shader === 'NEEDLE')[0];
+    eq([nd.w, nd.uniforms.u_line], [6 + 2 * 12, [6, 12, 120]], 'glow each side; starts 0.4 x the radius out');
+    eq(L.compile(T.normalize({ pieces: [{ type: 'dial', value: 'rpm' }] }).theme, ENV).map, null, 'no window: no map');
+});
+test('layout: outside temperature, range, odometer (km or mi), clock', () => {
+    const txt = (role, v, env) => L.textCodes(Object.assign({ cells: 10, align: 'left' }, role), v, env).map((i) => CHARS[i]).join('').trim();
+    eq(txt({ text: 'outside' }, { outside: 13.6 }), '14\u00b0C');
+    eq(txt({ text: 'range' }, { range: 412 }, { unit: 'kmh' }), '412 km');
+    eq(txt({ text: 'odometer' }, { odometer: 48213 }, { unit: 'mph' }), '29958 mi');
+    eq(txt({ text: 'clock' }, { clock: '09:05' }), '09:05');
+    eq(txt({ text: 'clock' }, {}), '--:--');
+});
 test('pack: names() lists the files of a pack and of a plain folder', () => {
     const { execFileSync } = require('child_process');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'swc-pack-')), src = path.join(dir, 'themes');
@@ -323,6 +353,30 @@ test('driver: stale data, Stop all, switching off -> layers dropped (the factory
     r.settings.set('enabled', false);
     eq(cr.count('close'), 1, 'disconnected');
     ok(!r.d.status().shown);
+});
+test('driver: the phone\'s map: hosted in a map window, shown once live, given back; hidden under a design without one', () => {
+    const r = rig({ design: { id: 'cockpit' } });
+    r.d.sync(); r.ready(); r.send.rpm(800); r.send.kmh(0); r.d.sync();
+    const cr = r.cr(), host = cr.last('host');
+    eq(r.d.view.built.theme.name, 'Cockpit');
+    eq([host[1], host[2].target, host[2].x, host[2].y, host[2].w, host[2].h, host[2].src_w, host[2].src_h], ['panel', 'map', 510, 70, 900, 520, 831, 480]);
+    ok(/no map yet/.test(r.d.status().map), r.d.status().map);
+    const n = cr.calls.length;
+    cr.emit('hosting', 'map', { state: 'live' });
+    const sent = cr.calls.slice(n).filter((c) => c[0] === 'uniform').map((c) => c[2] + '=' + c[3].join(','));
+    ok(sent.some((u) => /^u_holer=32,0,1$/.test(u)) && sent.some((u) => /^u_win=32,110,0,1$/.test(u)), 'the hole and the window open: ' + sent.join(' '));
+    eq(r.d.status().map, 'in the map window');
+    cr.emit('hosting', 'map', { state: 'waiting', reason: 'P is not on screen' });
+    ok(/no map yet \(P is not on screen\)/.test(r.d.status().map));
+    r.d.select('classic');
+    ok(cr.calls.some((c) => c[0] === 'unhost' && c[1] === 'map'), 'given back when the design goes');
+    const hidden = cr.last('host');
+    eq([hidden[2].target, hidden[2].shown, hidden[2].hide], ['map', false, true], 'Classic covers the map\'s place: hidden');
+    ok(/hidden/.test(r.d.status().map));
+    const k = cr.count('host');
+    r.d.select('centre-minimal');
+    eq(cr.count('host'), k, 'a design on the map target hosts nothing');
+    ok(/takes the map/.test(r.d.status().map));
 });
 test('driver: designs: picking one rebuilds; an unknown one falls back; the look-ahead doesn\'t rebuild; the test layout', () => {
     const r = rig();

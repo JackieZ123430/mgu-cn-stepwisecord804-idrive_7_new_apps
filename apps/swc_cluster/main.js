@@ -91,7 +91,8 @@ mgu.run({
             line(cv, t, 824, G.TOP + 300, 728, 'cluster-render', s.connected ? 'connected (' + s.backend + ')' : on ? 'not connected' : 'off',
                 s.connected ? t.text : t.dim);
             line(cv, t, 824, G.TOP + 338, 728, 'Cluster', s.events.target || '--', t.dim);
-            if (s.events.budget) line(cv, t, 824, G.TOP + 376, 728, 'Upload budget', s.events.budget, t.dim);
+            line(cv, t, 824, G.TOP + 376, 728, 'Phone map', s.map || '--', t.dim);
+            if (s.events.budget) line(cv, t, 824, G.TOP + 414, 728, 'Upload budget', s.events.budget, t.dim);
             if (s.events.problem) cv.text(s.events.problem, 824, q.y + q.h - 24, 18, t.warn, { literal: true });
         }
 

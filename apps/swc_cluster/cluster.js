@@ -11,6 +11,16 @@
  *   v.update(values)             readouts and bars from the values now; nothing is sent for what didn't change
  *   v.drop()                     every layer and the atlas go: the cluster shows its own gauges again once nothing
  *                                wants the target
+ *   v.map                        'window' (the design shows the phone's map), 'hidden' (it covers the map's place:
+ *                                the map is told to draw nothing), or null
+ *   v.setMapLive(on)             the map shows in the window (cluster-render's hosting event): the background is cut
+ *                                out there and the window clear
+ *
+ * The map: Maps on cluster (robertnisipeanu/idrive-apps' waze-on-cluster) draws the phone's map on cluster-render's
+ * map target, which a design on the whole cluster covers. With a map window, the design hosts that target in it
+ * (PROTOCOL.md "Hosting from layers"): cluster-render draws the map just under the design's lowest layer there, the
+ * background, which is cut out over it once the map is live. Without one, the map is hosted hidden (hide), so its
+ * producer stops drawing a picture nobody sees. Designs on the map target itself take the map's place instead.
  *
  * LATENCY is the latency test's own theme: one rev counter in the map window, between the factory dials.
  */
@@ -38,6 +48,9 @@ class ClusterView {
         this.texts = [];
         this.bars = [];
         this.glyphs = null;
+        this.map = null;
+        this.mapLive = false;
+        this.hole = null;        // { bg: ref, holer, win: ref, uwin }: what setMapLive switches
     }
 
     _glyphAsset(target) {
@@ -68,6 +81,8 @@ class ClusterView {
             Object.keys(spec.uniforms).forEach((k) => this._uniform(ref, k, spec.uniforms[k]));
             if (spec.binds && spec.binds.u_glyphs) this.cr.bind(ref, 'u_glyphs', glyphRef);
             const r = spec.role;
+            if (r && r.background) this.hole = Object.assign(this.hole || {}, { bg: ref, holer: spec.uniforms.u_holer });
+            if (r && r.map) this.hole = Object.assign(this.hole || {}, { win: ref, uwin: spec.uniforms.u_win });
             if (r && r.needle) {
                 this.needles.push({ value: r.needle, needle: new Needle(this.cr, ref, { min: r.min, max: r.max, from: r.start, to: r.start + r.sweep, drive }) });
             } else if (r && r.text && r.text !== 'static') this.texts.push({ ref, role: r, last: null });
@@ -75,8 +90,26 @@ class ClusterView {
         });
         // dropped in reverse: the layers, then the atlas they sample
         this.refs = (glyphRef ? [glyphRef] : []).concat(layers);
+        // the phone's map: in the window, or hidden under a design that covers its place
+        this.mapLive = false;
+        if (c.map) {
+            this.cr.host(target, Object.assign({ target: 'map' }, c.map));
+            this.map = 'window';
+        } else if (target === 'panel' && this.cr.hostHide) {
+            this.cr.host(target, { target: 'map', x: 0, y: 0, w: L.MAP_SIZE[0], h: L.MAP_SIZE[1], shown: false, hide: true });
+            this.map = 'hidden';
+        } else this.map = null;
         this.built = { theme, env, target };
         if (this.log) this.log.info('cluster: built "' + theme.name + '" on ' + target + ' (' + layers.length + ' layers)');
+    }
+
+    setMapLive(on) {
+        on = !!on;
+        if (!this.built || this.map !== 'window' || on === this.mapLive || !this.hole) return false;
+        this.mapLive = on;
+        if (this.hole.bg) this.cr.uniform(this.hole.bg, 'u_holer', [this.hole.holer[0], 0, on ? 1 : 0]);
+        if (this.hole.win) this.cr.uniform(this.hole.win, 'u_win', this.hole.uwin.slice(0, 3).concat([on ? 1 : 0]));
+        return true;
     }
 
     update(values) {
@@ -103,8 +136,10 @@ class ClusterView {
     }
 
     drop() {
+        if (this.map) this.cr.unhost('map');           // (the map goes back to its own place)
         for (let i = this.refs.length - 1; i >= 0; i--) this.cr.drop(this.refs[i]);
         this.refs = []; this.needles = []; this.texts = []; this.bars = [];
+        this.map = null; this.mapLive = false; this.hole = null;
         if (this.built && this.log) this.log.info('cluster: dropped (the factory gauges come back)');
         this.built = null;
     }

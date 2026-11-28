@@ -2,7 +2,7 @@
   "id": "swc_cluster",
   "title": "Cluster",
   "description": "Your own gauges on the instrument cluster, in designs you make (the Cluster designer): needles the cluster itself animates, pointed ahead to keep up with the factory ones; a latency test to tune it. Back to the factory cluster at any time",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "vendor": "custom",
   "license": "GPL-3.0-or-later",
   "loggingId": "OAN3",
@@ -22,8 +22,12 @@
       "_optional": "the gear in the middle of the cluster",
       "statusGearboxDrive": "s"
     },
+    "de.bmw.infrastructure.EnvironmentalInformation": {
+      "_optional": "outside temperature readouts",
+      "ExteriorTemperature": "s"
+    },
     "de.bmw.infotainment.KombiIF": {
-      "_optional": "the fuel gauge",
+      "_optional": "the fuel gauge, range and odometer",
       "statusRangeTankStatus": "rs"
     }
   },

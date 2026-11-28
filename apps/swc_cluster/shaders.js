@@ -18,6 +18,12 @@
     /* "over": a premultiplied colour c drawn over what's there (dst), with coverage a */
     const OVER = 'vec4 over(vec4 dst, vec4 c, float a) { a *= c.a; return vec4(c.rgb * a, a) + dst * (1.0 - a); }\n';
 
+    /* Distance (px) from p to a rounded rect at r = (x, y, w, h) with corner radius rad: < 0 inside. */
+    const RRECT = 'float rrect(vec2 p, vec4 r, float rad) {\n' +
+        '    vec2 hh = r.zw * 0.5, q = abs(p - r.xy - hh) - (hh - vec2(rad));\n' +
+        '    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - rad;\n' +
+        '}\n';
+
     /* The glyph atlas: u_atlas = (columns, rows, cell width / height). glyph(code, cell x 0..1, cell y 0..1). */
     const GLYPH = 'uniform sampler2D u_glyphs;\nuniform vec3 u_atlas;\n' +
         'float glyph(float code, float fx, float fy) {\n' +
@@ -26,18 +32,72 @@
         '    return texture2D(u_glyphs, vec2((col + fx) / u_atlas.x, (row + fy) / u_atlas.y)).r;\n' +
         '}\n';
 
-    /* The whole target: a vertical gradient with a soft glow in the middle. Opaque unless the theme says otherwise. */
-    const BACKGROUND = HEAD + `
+    /* The whole target: a vertical gradient with a soft glow in the middle. Opaque unless the theme says otherwise.
+     * With a map window: u_hole its rect (px), u_holer (corner radius, -, on): on 1 = the map is hosted there, so
+     * the background is cut out over it (cluster-render draws the map just under the design's lowest layer). */
+    const BACKGROUND = HEAD + RRECT + `
 uniform vec4 u_top;
 uniform vec4 u_bottom;
 uniform vec4 u_glow;
+uniform vec2 u_size;
+uniform vec4 u_hole;
+uniform vec3 u_holer;
 varying vec2 v_uv;
 void main() {
     vec4 c = mix(u_top, u_bottom, v_uv.y);
     vec2 d = (v_uv - vec2(0.5, 0.55)) * vec2(1.6, 1.0);
     float g = clamp(1.0 - dot(d, d) * 2.2, 0.0, 1.0) * u_glow.a;
     c.rgb = mix(c.rgb, u_glow.rgb, g);
+    if (u_holer.z > 0.5 && u_hole.z > 0.0) c.a *= clamp(rrect(v_uv * u_size, u_hole, u_holer.x) + 0.5, 0.0, 1.0);
     gl_FragColor = vec4(c.rgb * c.a, c.a);
+}`;
+
+    /* The map window: over the rect u_rect (px in the layer), rounded by u_win.x, its edges fading into u_fadec over
+     * u_win.y px (the map melts into the background), a frame u_win.z px wide. u_win.w: 1 = the map shows (the
+     * middle is clear), 0 = no map yet (filled with u_fill). */
+    const MAPWIN = HEAD + RRECT + `
+uniform vec2 u_size;
+uniform vec4 u_rect;
+uniform vec4 u_win;
+uniform vec4 u_fill;
+uniform vec4 u_fadec;
+uniform vec4 u_frame;
+varying vec2 v_uv;
+void main() {
+    float dist = rrect(v_uv * u_size, u_rect, u_win.x);
+    float inside = clamp(0.5 - dist, 0.0, 1.0);
+    vec4 c = vec4(0.0);
+    if (u_win.w < 0.5) c = vec4(u_fill.rgb * u_fill.a, u_fill.a) * inside;
+    else if (u_win.y > 0.0) {
+        float a = (1.0 - clamp(-dist / u_win.y, 0.0, 1.0)) * inside * u_fadec.a;
+        a = a * a * (3.0 - 2.0 * a);
+        c = vec4(u_fadec.rgb * a, a);
+    }
+    float f = clamp(u_win.z * 0.5 - abs(dist) + 0.5, 0.0, 1.0) * u_frame.a;
+    c = vec4(u_frame.rgb * f, f) + c * (1.0 - f);
+    gl_FragColor = c;
+}`;
+
+    /* An arc gauge: a band of width u_arc.w px at radius u_arc.z px about the layer's centre, from angle u_arc.x over
+     * u_arc.y degrees (negative: anticlockwise; 0 up, clockwise), filled to u_level (0..1) in u_color. */
+    const ARC = HEAD + `
+uniform vec2 u_size;
+uniform vec4 u_arc;
+uniform float u_level;
+uniform vec4 u_color;
+uniform vec4 u_track;
+varying vec2 v_uv;
+void main() {
+    vec2 p = (v_uv - 0.5) * u_size;
+    float r = length(p), ang = degrees(atan(p.x, -p.y));
+    float dir = u_arc.y < 0.0 ? -1.0 : 1.0, sweep = abs(u_arc.y), gap = 360.0 - sweep;
+    float rel = mod((ang - u_arc.x) * dir + gap * 0.5 + 720.0, 360.0) - gap * 0.5;
+    float t = rel / sweep;
+    float band = clamp(u_arc.w * 0.5 - abs(r - u_arc.z) + 0.5, 0.0, 1.0);
+    float along = clamp(rel * 0.0174533 * r + 0.5, 0.0, 1.0) * clamp((sweep - rel) * 0.0174533 * r + 0.5, 0.0, 1.0);
+    vec4 c = t <= u_level ? u_color : u_track;
+    float a = band * along * c.a;
+    gl_FragColor = vec4(c.rgb * a, a);
 }`;
 
     /* A dial: face, ticks, numbers, red zone, ring. Angles in degrees, 0 straight up, clockwise.
@@ -115,21 +175,47 @@ void main() {
 }`;
 
     /* A needle pointing up, its pivot u_pivot px from the top: tapered from u_shape.x (of its width) at the tip to the
-     * full width at the pivot; a tail below it. */
+     * full width at the pivot; a tail below it. u_line: (core width px, glow px, inner px): the layer is the core
+     * plus the glow each side; nothing is drawn within inner px of the pivot (a needle that starts at a ring). */
     const NEEDLE = HEAD + `
 uniform vec4 u_color;
 uniform vec2 u_shape;
 uniform vec2 u_size;
 uniform float u_pivot;
+uniform vec3 u_line;
 varying vec2 v_uv;
 void main() {
     float y = v_uv.y * u_size.y;
     float k = clamp(y / max(u_pivot, 1.0), 0.0, 1.0);
-    float w = mix(u_shape.x, 1.0, k) * u_size.x;
+    float w = mix(u_shape.x, 1.0, k) * u_line.x;
     float d = abs(v_uv.x - 0.5) * u_size.x * 2.0 - w;
-    float a = clamp(-d * 0.5 + 0.5, 0.0, 1.0) * u_color.a;
-    vec3 c = mix(u_color.rgb, vec3(1.0), (1.0 - k) * u_shape.y);
+    float core = clamp(-d * 0.5 + 0.5, 0.0, 1.0);
+    float glow = u_line.y > 0.0 ? exp(-pow(max(d, 0.0) * 0.5 / u_line.y * 2.2, 2.0)) * 0.55 : 0.0;
+    float a = max(core, glow) * u_color.a * clamp(u_pivot - y - u_line.z + 0.5, 0.0, 1.0);
+    vec3 c = mix(u_color.rgb, vec3(1.0), (1.0 - k) * u_shape.y * core);
     gl_FragColor = vec4(c * a, a);
+}`;
+
+    /* Not for the car: a made-up map for the designer and tools/cluster_preview.js, where Maps on cluster isn't. */
+    const DEMO_MAP = HEAD + `
+uniform vec2 u_size;
+varying vec2 v_uv;
+float road(float d, float w) { return clamp(w - abs(d) + 0.5, 0.0, 1.0); }
+void main() {
+    vec2 p = v_uv * u_size;
+    vec3 c = vec3(0.13, 0.15, 0.18);
+    vec2 g = mod(p + vec2(17.0, 31.0), vec2(140.0, 110.0));
+    c = mix(c, vec3(0.20, 0.22, 0.26), max(road(g.x - 70.0, 2.0), road(g.y - 55.0, 2.0)));
+    c = mix(c, vec3(0.12, 0.25, 0.20), step(0.82, fract(sin(dot(floor((p + 9.0) / vec2(140.0, 110.0)), vec2(12.9, 78.2))) * 43758.5)) * 0.8);
+    float main1 = road(p.y - u_size.y * 0.62 + (p.x - u_size.x * 0.5) * 0.18, 7.0);
+    float main2 = road(p.x - u_size.x * 0.5 - (p.y - u_size.y) * 0.05, 6.0);
+    c = mix(c, vec3(0.86, 0.74, 0.44), max(main1, main2 * step(p.y, u_size.y * 0.62)));
+    float route = road(p.x - u_size.x * 0.5 - (p.y - u_size.y) * 0.05, 5.0) * step(u_size.y * 0.62, p.y);
+    c = mix(c, vec3(0.20, 0.55, 1.0), route);
+    float me = length(p - vec2(u_size.x * 0.5, u_size.y * 0.8));
+    c = mix(c, vec3(1.0), clamp(14.0 - me, 0.0, 1.0));
+    c = mix(c, vec3(0.20, 0.55, 1.0), clamp(10.0 - me, 0.0, 1.0));
+    gl_FragColor = vec4(c, 1.0);
 }`;
 
     /* The cap over a needle's pivot: a disc and a rim. */
@@ -181,5 +267,5 @@ void main() {
     gl_FragColor = vec4(c.rgb * c.a * inside, c.a * inside);
 }`;
 
-    return { BACKGROUND, DIAL, NEEDLE, CAP, TEXT, BAR };
+    return { BACKGROUND, MAPWIN, ARC, DIAL, NEEDLE, CAP, TEXT, BAR, DEMO_MAP };
 }));

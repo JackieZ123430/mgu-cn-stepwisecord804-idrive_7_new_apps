@@ -26,6 +26,7 @@
     <ul id="pieces"></ul>
     <div class="add">
       <button id="add-dial">+ Dial</button><button id="add-text">+ Readout</button><button id="add-bar">+ Bar</button>
+      <button id="add-arc">+ Arc</button><button id="add-map">+ Map window</button>
     </div>
     <div id="piece-actions" class="actions">
       <button id="up" title="Draw earlier (under)">↑</button><button id="down" title="Draw later (on top)">↓</button>
@@ -53,7 +54,8 @@
         <li>In the car, update <b>Cluster</b> in the MGU Store, open it, and pick the design on its <b>Design</b> page.</li>
       </ol>
       <p>What you see here is drawn by the same code and shaders the car uses; the cluster's own screen may differ a little in colour. Black areas of <i>the whole cluster</i> cover the factory gauges; the factory warning lights and messages stay on top. A design that draws on <i>the map window only</i> leaves the factory dials on each side (the cluster needs the map view for it).</p>
-      <p>Limits: at most 24 pieces and 60 layers (a dial is 3 or 4, a readout or bar 1); readouts up to 12 characters from <code>A–Z a–z 0–9 - / % ° . : × +</code>.</p>
+      <p><b>The phone's map.</b> A <i>Map window</i> (one a design, on the whole cluster) is where the map from <b>Maps on cluster</b> (robertnisipeanu/idrive-apps) shows: its edges fade into the background, and pieces after it in the list draw over the map. Until the map shows, the window is filled. A design without a map window hides the map. Tick <i>Map running</i> to see a made-up map in it.</p>
+      <p>Limits: at most 24 pieces and 60 layers (a dial is 3 or 4, every other piece 1); readouts up to 12 characters from <code>A–Z a–z 0–9 - / % ° . : × +</code>.</p>
     </details>
   </section>
   <aside class="right">
