@@ -1,0 +1,17 @@
+Cluster (swc_cluster) - GPL-3.0-or-later, except:
+
+cluster_render_client.js
+    The client of the cluster render service, by Robert Nisipeanu, copied unchanged from
+    https://github.com/robertnisipeanu/idrive-apps (native/cluster-render/js/cluster_render_client.js,
+    cluster-render 0.8.15, commit f33803925d90d8a7db3f58b466bf2e3a05ac0fd3).
+    Mozilla Public License 2.0: https://mozilla.org/MPL/2.0/ (the full text is in LICENSES/MPL-2.0.txt
+    of this app's repository, https://github.com/StepwiseCord804/Idrive_7_new_apps). Its source is the
+    file itself.
+
+face_*.wad, glyphs.wad
+    Drawn by tools/make_cluster_art.js with the font DejaVu Sans Bold.
+    DejaVu fonts: Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera is a
+    trademark of Bitstream, Inc. DejaVu changes are in the public domain. The Bitstream Vera licence
+    lets the font's glyphs be drawn into pictures and those passed on.
+
+The app runtime packed into every package (kit/) is from cauliflowermossgrape/idrive7-apps (MIT: LICENSE.MIT).

@@ -84,6 +84,13 @@ ids.forEach((id) => {
     });
 });
 
+check('mgu-repo.json leaves each app its own requires', () => {
+    // the Store takes a field from mgu-repo.json's apps entry before the app's own app.json (mgu-updater
+    // sources.js pick()): a "requires" there would replace every app's, e.g. Cluster's cluster-render
+    const repo = JSON.parse(fs.readFileSync(path.join(ROOT, 'mgu-repo.json'), 'utf8'));
+    assert(!repo.apps || repo.apps.requires === undefined, 'mgu-repo.json "apps" has "requires": put it in each app.json');
+});
+
 check('loggingIds unique across apps/', () => {
     const seen = {};
     Object.keys(specs).forEach((id) => {

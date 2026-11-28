@@ -1,0 +1,143 @@
+'use strict';
+// SPDX-License-Identifier: GPL-3.0-or-later
+/**
+ * cluster_preview.js - what Cluster puts on the instrument cluster, drawn on a computer: the app's driver runs with
+ * a cluster-render stand-in that records every asset, layer, uniform, bind and animation, and Chromium draws them
+ * with WebGL and the app's own GLSL ES 1.00 shaders (so a shader that doesn't compile fails here too).
+ *
+ *   node tools/cluster_preview.js out.png [full|test] [rpm] [km/h] [gear] [fuel l] [coolant C] [setting=value ...]
+ *
+ * Not the car: the cluster's renderer (RAMSES) samples and blends much the same, but its colours, gamma and
+ * anti-aliasing may differ. The needles are drawn where their animations end.
+ */
+const fs = require('fs');
+const path = require('path');
+const EventEmitter = require('events');
+const { chromium } = require('playwright');
+const { Driver } = require('../apps/swc_cluster/driver');
+
+const args = process.argv.slice(2);
+const out = args[0] || 'cluster.png', mode = args[1] || 'full';
+const rpm = Number(args[2] || 4200), kmh = Number(args[3] || 120), gear = args[4] || 'G4', fuel = Number(args[5] || 35), coolant = Number(args[6] || 92);
+const sets = {};
+args.slice(7).forEach((a) => { const [k, v] = a.split('='); sets[k] = isNaN(Number(v)) ? v : Number(v); });
+
+/* The stand-in: the client's API, recorded. */
+function recorder() {
+    const cr = new EventEmitter();
+    cr.items = new Map();
+    let next = 1;
+    const add = (kind, o) => { const ref = next++; cr.items.set(ref, { kind, o: Object.assign({}, o), uniforms: {}, binds: {}, anims: new Map(), px: null }); return ref; };
+    cr.asset = (o) => add('asset', o);
+    cr.effect = (o) => add('effect', o);
+    cr.pixels = (ref, rects, px) => { cr.items.get(ref).px = Buffer.from(px); };
+    cr.uniform = (ref, name, v) => { cr.items.get(ref).uniforms[name] = Array.from(v); };
+    cr.bind = (ref, sampler, asset) => { cr.items.get(ref).binds[sampler] = asset; };
+    let anim = 1;
+    cr.animate = (ref, o) => { const a = o.anim || anim++; cr.items.get(ref).anims.set(a, o); return a; };
+    cr.stop = (ref, a) => { cr.items.get(ref).anims.delete(a); };
+    cr.set = (ref, o) => Object.assign(cr.items.get(ref).o, o);
+    cr.drop = (ref) => cr.items.delete(ref);
+    cr.connect = () => {}; cr.close = () => {};
+    cr.ready = true; cr.backend = 'id7'; cr.targets = 'map:1088x480,panel:1920x720,hud:800x480';
+    return cr;
+}
+
+(async () => {
+    const values = Object.assign({ enabled: true, clusterLayout: mode, unit: 'kmh', speedMaxKmh: 260, speedMaxMph: 160, tachMax: 8000,
+        redline: 7000, lookAhead: 0, drive: 'anim', allowance: 'factory', tankSize: 60 }, sets);
+    const handlers = {};
+    let cr = null;
+    const d = new Driver({
+        signals: { watch: (i, n, h) => { handlers[i] = Object.assign(handlers[i] || {}, h); return Promise.resolve({ available: true }); } },
+        settings: { get: (k) => values[k], onChange: () => {} }, log: { info: () => {}, warn: console.warn, error: (a, e) => { throw e || new Error(a); } },
+        dir: path.join(__dirname, '..', 'apps', 'swc_cluster'), ClusterRender: function () { cr = recorder(); return cr; },
+    });
+    d.start(); clearInterval(d.timer);
+    handlers['de.bmw.infotainment.vehicle.CDS'].statusEngineSpeed2({ actualValueRPMEngineCrankshaft: rpm * 4 });
+    handlers['de.bmw.infotainment.vehicle.CDS'].statusEngineTemperature({ temperatureEngineDrive: coolant + 48 });
+    handlers['de.bmw.infotainment.vehicle.Vehicle2'].statusCarSpeed2({ speedVehicleCentreOfGravity: Math.round(kmh * 64) });
+    handlers['de.bmw.infrastructure.VehicleInformation'].statusGearboxDrive({ statusActualGearDrive: gear, statusActualStageDrive: /^[PRN]$/.test(gear) ? gear : 'D' });
+    handlers['de.bmw.infotainment.KombiIF'].statusRangeTankStatus({ fluidLevelFuelTank: fuel });
+    d.sync();
+    if (!d.status().shown) throw new Error('not shown: ' + d.status().why);
+    const target = mode === 'test' ? 'map' : 'panel', size = target === 'map' ? [1088, 480] : [1920, 720];
+    // the scene, as plain data for the page
+    const assets = {}, layers = [];
+    const ORDER = { ambient: 0, content: 1, overlay: 2, alert: 3 };
+    let seq = 0;
+    cr.items.forEach((it, ref) => {
+        if (it.kind === 'asset') assets[ref] = { w: it.o.w, h: it.o.h, r8: it.o.format === 'r8', px: it.px.toString('base64') };
+        else {
+            let rotate = it.o.rotate || 0;
+            it.anims.forEach((a) => { if (a.property === 'rotate') { const k = a.keys.trim().split(' ').pop(); rotate = Number(k.split(':')[1]); } });
+            layers.push({ order: (ORDER[it.o.klass] || 1) * 1000 + (it.o.z || 0) * 10, seq: seq++, x: it.o.x || 0, y: it.o.y || 0, w: it.o.w || size[0], h: it.o.h || size[1],
+                px: it.o.px === undefined ? (it.o.w || size[0]) / 2 : it.o.px, py: it.o.py === undefined ? (it.o.h || size[1]) / 2 : it.o.py, rotate,
+                fs: it.o.fs, premul: it.o.blend === 'premultiplied', uniforms: it.uniforms, binds: it.binds });
+        }
+    });
+    layers.sort((a, b) => a.order - b.order || a.seq - b.seq);
+    const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+    const p = await b.newPage({ viewport: { width: size[0], height: size[1] } });
+    await p.setContent('<body style="margin:0;background:#000"><canvas id=c width=' + size[0] + ' height=' + size[1] + '></canvas></body>');
+    const err = await p.evaluate(({ assets, layers, W, H }) => {
+        const gl = document.getElementById('c').getContext('webgl', { premultipliedAlpha: false, preserveDrawingBuffer: true });
+        gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.enable(gl.BLEND);
+        const tex = {};
+        Object.keys(assets).forEach((ref) => {
+            const a = assets[ref], raw = atob(a.px), px = new Uint8Array(raw.length);
+            for (let i = 0; i < raw.length; i++) px[i] = raw.charCodeAt(i);
+            const t = gl.createTexture();
+            gl.bindTexture(gl.TEXTURE_2D, t);
+            gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+            gl.texImage2D(gl.TEXTURE_2D, 0, a.r8 ? gl.LUMINANCE : gl.RGBA, a.w, a.h, 0, a.r8 ? gl.LUMINANCE : gl.RGBA, gl.UNSIGNED_BYTE, px);
+            [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER].forEach((f) => gl.texParameteri(gl.TEXTURE_2D, f, gl.LINEAR));
+            [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach((f) => gl.texParameteri(gl.TEXTURE_2D, f, gl.CLAMP_TO_EDGE));
+            tex[ref] = t;
+        });
+        const VS = 'attribute vec2 a_uv; uniform mat3 u_place; varying vec2 v_uv; void main() { vec3 q = u_place * vec3(a_uv, 1.0); gl_Position = vec4(q.xy, 0.0, 1.0); v_uv = a_uv; }';
+        const buf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+        for (const l of layers) {
+            const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) + '\n' + src); return s; };
+            const prog = gl.createProgram();
+            try { gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, l.fs)); } catch (e) { return String(e.message); }
+            gl.linkProgram(prog);
+            if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return gl.getProgramInfoLog(prog);
+            gl.useProgram(prog);
+            // the layer's quad: x, y, w, h in pixels, turned by rotate degrees clockwise about (px, py), to clip space
+            const r = l.rotate * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+            const ox = l.x + l.px, oy = l.y + l.py;
+            const m = (u, v) => { const lx = u * l.w - l.px, ly = v * l.h - l.py; return [ox + lx * c - ly * s, oy + lx * s + ly * c]; };
+            const o = m(0, 0), ux = m(1, 0), vy = m(0, 1);
+            const cx = (X) => X / W * 2 - 1, cy = (Y) => 1 - Y / H * 2;
+            const place = [cx(ux[0]) - cx(o[0]), cy(ux[1]) - cy(o[1]), 0, cx(vy[0]) - cx(o[0]), cy(vy[1]) - cy(o[1]), 0, cx(o[0]), cy(o[1]), 1];
+            gl.uniformMatrix3fv(gl.getUniformLocation(prog, 'u_place'), false, place);
+            const n = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS);
+            let unit = 0;
+            for (let i = 0; i < n; i++) {
+                const info = gl.getActiveUniform(prog, i), name = info.name.replace(/\[0\]$/, ''), loc = gl.getUniformLocation(prog, info.name);
+                if (info.type === gl.SAMPLER_2D) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex[l.binds[name]]); gl.uniform1i(loc, unit++); continue; }
+                const v = l.uniforms[name];
+                if (!v) continue;
+                if (info.type === gl.FLOAT) gl.uniform1fv(loc, v);
+                else if (info.type === gl.FLOAT_VEC2) gl.uniform2fv(loc, v);
+                else if (info.type === gl.FLOAT_VEC3) gl.uniform3fv(loc, v);
+                else if (info.type === gl.FLOAT_VEC4) gl.uniform4fv(loc, v);
+            }
+            if (l.premul) gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); else gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+            const at = gl.getAttribLocation(prog, 'a_uv');
+            gl.enableVertexAttribArray(at);
+            gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        }
+        return null;
+    }, { assets, layers, W: size[0], H: size[1] });
+    if (err) throw new Error('WebGL: ' + err);
+    await p.screenshot({ path: out });
+    await b.close();
+    d.stop();
+    console.log(out + ': ' + layers.length + ' layers, ' + Object.keys(assets).length + ' assets');
+})().catch((e) => { console.error(e.message || e); process.exit(1); });

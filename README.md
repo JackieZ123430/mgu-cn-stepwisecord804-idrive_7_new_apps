@@ -6,6 +6,7 @@ Apps for the BMW iDrive 7 head unit (MGU), meant to be installed through the
 | App | Id | Status |
 |---|---|---|
 | [Flex Fuel](#flex-fuel) | `swc_flex` | ethanol content (E%) from a flex fuel kit, fill-up planner, history. Runs in the emulator; **not run on a car yet** |
+| [Cluster](#cluster) | `swc_cluster` | your own gauges on the whole instrument cluster, needles animated by the cluster and pointed ahead to keep up with the factory ones; a latency test. Previewed on a computer; **not run on a car yet** |
 
 The app kit in `kit/` and the install scripts in `deploy/` are copied from
 [cauliflowermossgrape/idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps);
@@ -61,6 +62,60 @@ asks only while its screen is shown, every 5 s by default, and stops at once on 
 app is open.
 
 ---
+
+## Cluster
+
+![Cluster's layout, drawn on a computer with its own shaders](docs/cluster-swc_cluster.png)
+
+*The layout on the instrument cluster (1920 × 720), drawn on a computer by `tools/cluster_preview.js` with the
+app's own shaders: 120 km/h true (125 shown), 4200 rpm, D4. The car's renderer may differ a little in colour.*
+
+Your own speedometer and rev counter on the whole instrument cluster of an iDrive 7 car, with digital speed,
+gear, fuel and coolant in the middle. It draws through **cluster-render** (from the
+[`robertnisipeanu/idrive-apps`](https://github.com/robertnisipeanu/idrive-apps) source in the MGU Store,
+installed with it). It is off until you press **Show on the cluster**, and the factory cluster comes back by
+itself when the car data stops, the app stops, or *Stop all* is pressed. Cluster-render draws over the factory
+gauges, and the factory warning lights and messages stay on top.
+
+**Why custom gauges lag, and what this app does about it.** The factory cluster gets engine and road speed
+straight from the car. A custom cluster gets them later: the head unit receives them about 20 times a second,
+and what it draws goes over the car's network to the cluster, whose own GPU draws it. cluster-render also sends
+changes only 30 times a second. So:
+
+- **The cluster animates the needles.** Each sample replaces the needle's animation with one from where it is
+  to where it should be, over the time until the next sample. The cluster plays it at its own frame rate, so
+  the needle moves smoothly however the head unit's timers jitter, and one small message goes per sample,
+  never per frame. (*Needles moved by: This app* sets each angle directly instead, to compare.)
+- **The needles point ahead.** While the value moves steadily (a pull, braking), the needle aims where it will
+  be when the animation ends plus the **look-ahead** (50 ms by default). That makes up for the delay. Idle
+  jitter isn't amplified, and the prediction is clamped.
+- **Little for the cluster's GPU to do.** 15 small shaders, one per piece; the dial faces and the digits are
+  pictures sent once (about 3 MB at the start); after that about 5 KB/s while driving (one small
+  message per needle per sample), well inside cluster-render's budget (2000 KB/s or more).
+
+**Tuning the look-ahead.** Set the cluster's centre area to the map view, then turn on **Latency test** on the
+Tuning page. It shows one rev counter, on the factory scale, in the map window between the factory dials. Film
+both while revving, at 240 fps if your phone can, and compare frame by frame. If this needle trails the factory
+one, raise the look-ahead; if it runs ahead, lower it. The Tuning page shows how often the samples come.
+
+**Speedometer.** The car sends its true speed, and factory speedometers read a little high (the law requires
+that they never read low). So by default this one shows **true × 1.03 + 1 km/h**: never below the true speed,
+and within ECE R39's limit (110 % + 4 km/h). Check it against the factory speedometer and pick *Higher* or
+*The true speed* in Settings if needed.
+
+**Settings:** unit (km/h or mph), speedometer scale (260 / 330 km/h, 160 / 200 mph), rev counter scale
+(6000-9000 rpm) and red zone, fuel tank size, look-ahead, needle drive, and the layout (whole cluster or
+latency test).
+
+**Not tested on a car yet.** Checked on a computer only: the predictor and needles, when the layout shows and
+goes, cluster-render's limits (layers, assets, pixel memory) and the real cluster-render client against a fake
+service (`tests/test_cluster.js`), and the picture above. To check on the car: that it shows and goes as it
+should, the needles against the factory ones (latency test), the speedometer reading, and that the factory
+warnings stay on top.
+
+**Artwork.** `tools/make_cluster_art.js` draws the dial faces and digits (DejaVu Sans Bold) into
+`apps/swc_cluster/*.wad`; `tools/cluster_preview.js out.png [full|test] [rpm] [km/h] [gear] [fuel] [coolant]
+[setting=value ...]` draws the layout. Both need Playwright with Chromium (development only).
 
 ## How iDrive 7 apps work (from the reference repositories)
 
@@ -167,6 +222,7 @@ kit files it uses shows up as an update. Also install `idrive7-renderd`
 ```sh
 node tests/test_apps.js               # every app in apps/ (or name one: node tests/test_apps.js swc_flex)
 node tests/test_flex.js               # Flex Fuel's logic against a fake DME, the fill-up maths, the history
+node tests/test_cluster.js            # Cluster: predictor, needles, when it shows, the client against a fake cluster-render
 ```
 
 For each app it checks `app.json` (id and prefix, a free `loggingId`, version, `mguHmi`, the
@@ -182,11 +238,12 @@ here with "Cannot find module 'apps/...'". That's expected.
 
 ## Next steps
 
-1. **Try Flex Fuel on the car** (ignition on) and check its Source page.
+1. **Try the apps on the car:** Flex Fuel (ignition on, its Source page) and Cluster (with cluster-render
+   from `robertnisipeanu/idrive-apps`; the latency test to tune the look-ahead).
 2. **A new app**: a folder `apps/swc_<name>/` with `app.json` and `main.js` (section 6 of the
    [kit's README](https://github.com/cauliflowermossgrape/idrive7-apps#6-writing-your-own-app) has a
    minimal example), a new `id`, `title`,
-   `loggingId` (`OAN3`, ...) and its own `icon.png` (`node kit/tools/make_icon.js <glyph> apps/<id>/icon.png`:
+   `loggingId` (`OAN4`, ...) and its own `icon.png` (`node kit/tools/make_icon.js <glyph> apps/<id>/icon.png`:
    the car's build doesn't download the icon tool).
 3. **Extract `oap-sdk` from your car** and build an installable package, or add this repository
    as a Store source and let the car build it.
@@ -204,6 +261,10 @@ Copied parts keep their licences:
 - Except `kit/renderd` (the GPU renderer, mgu-render by Robert Nisipeanu and IterioDev) and the
   emulator's draw engine (`kit/emu/wasm`, `kit/emu/web/gfx`): **GPL-3.0-or-later**, with their
   own licence files. The controller gate `kit/renderd/inputgate` is MIT.
+
+- `apps/swc_cluster/cluster_render_client.js`: cluster-render's client by Robert Nisipeanu, copied unchanged,
+  **MPL-2.0** (`LICENSES/MPL-2.0.txt`; `apps/swc_cluster/NOTICE` says where it's from).
+- Cluster's artwork is drawn with DejaVu Sans (Bitstream Vera licence), named in the same NOTICE.
 
 Every app package carries `LICENSE` and `LICENSE.MIT`, because it contains the kit runtime.
 

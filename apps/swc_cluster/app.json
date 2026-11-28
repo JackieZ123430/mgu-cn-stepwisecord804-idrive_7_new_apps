@@ -1,0 +1,69 @@
+{
+  "id": "swc_cluster",
+  "title": "Cluster",
+  "description": "Your own gauges on the whole instrument cluster: speedometer and rev counter whose needles the cluster itself animates, pointed ahead to keep up with the factory ones; a latency test to tune it. Back to the factory cluster at any time",
+  "version": "0.1.0",
+  "vendor": "custom",
+  "license": "GPL-3.0-or-later",
+  "loggingId": "OAN3",
+  "iconGlyph": "rpm",
+  "autostart": true,
+  "mguHmi": ["ID7"],
+  "requires": { "cluster-render": "0.8.15", "idrive7-renderd": "2.1.7" },
+  "signals": {
+    "de.bmw.infotainment.vehicle.CDS": {
+      "statusEngineSpeed2": "rs",
+      "statusEngineTemperature": "rs"
+    },
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "statusCarSpeed2": "rs"
+    },
+    "de.bmw.infrastructure.VehicleInformation": {
+      "_optional": "the gear in the middle of the cluster",
+      "statusGearboxDrive": "s"
+    },
+    "de.bmw.infotainment.KombiIF": {
+      "_optional": "the fuel gauge",
+      "statusRangeTankStatus": "rs"
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "Cluster",
+      "buttons": [
+        ["BTN_TOGGLE", "Show on the cluster / factory cluster"],
+        ["BTN_PAGE", "Next page"],
+        ["BTN_SETTINGS", "Settings"]
+      ]
+    }
+  ],
+  "settings": [
+    {"key": "enabled", "label": "Show on the cluster", "type": "bool", "default": false},
+    {"key": "clusterLayout", "label": "On the cluster", "type": "choice", "default": "full",
+     "options": [["full", "Whole cluster (speedometer, rev counter)"], ["test", "Latency test (a rev counter in the map window)"]]},
+    {"key": "unit", "label": "Speed unit", "type": "choice", "default": "kmh", "options": [["kmh", "km/h"], ["mph", "mph"]]},
+    {"key": "speedMaxKmh", "label": "Speedometer up to", "type": "number", "unit": "km/h", "default": 260, "steps": [260, 330],
+     "when": {"unit": ["kmh"]}},
+    {"key": "speedMaxMph", "label": "Speedometer up to", "type": "number", "unit": "mph", "default": 160, "steps": [160, 200],
+     "when": {"unit": ["mph"]}},
+    {"key": "allowance", "label": "Speedometer reads", "type": "choice", "default": "factory",
+     "options": [["factory", "Like a factory one (+3 % +1 km/h)"], ["more", "Higher (+5 % +2 km/h)"], ["none", "The true speed (lower than the factory one)"]]},
+    {"key": "tachMax", "label": "Rev counter up to", "type": "number", "unit": "rpm", "default": 8000, "steps": [6000, 7000, 8000, 9000]},
+    {"key": "redline", "label": "Red from", "type": "number", "unit": "rpm", "default": 7000, "labels": {"0": "No red zone"},
+     "steps": [0, 4500, 5000, 5500, 6000, 6500, 7000, 7200, 7500, 8000]},
+    {"key": "tankSize", "label": "Fuel tank size", "type": "number", "unit": "l", "default": 60,
+     "steps": [40, 42, 45, 50, 52, 55, 57, 59, 60, 63, 65, 68, 70, 74, 78, 80, 85, 90, 100]},
+    {"key": "lookAhead", "label": "Look-ahead (tune with the latency test)", "type": "number", "unit": "ms", "default": 50, "markDefault": true,
+     "steps": [0, 25, 50, 75, 100, 125, 150, 200], "group": "Needles"},
+    {"key": "drive", "label": "Needles moved by", "type": "choice", "default": "anim", "group": "Needles",
+     "options": [["anim", "The cluster (smooth, default)"], ["direct", "This app, each sample (to compare)"]]},
+    {"key": "theme", "label": "Colour theme", "type": "choice", "default": "m_tricolour",
+     "options": [["m_red", "M Red"], ["m_tricolour", "M Tricolour"], ["ice", "Ice White"], ["amber", "Night Amber"]]},
+    {"key": "layout", "label": "Screen layout", "type": "choice", "default": "full",
+     "options": [["full", "Full screen"], ["standard", "Standard"]]},
+    {"key": "renderer", "label": "Renderer", "type": "choice", "default": "auto",
+     "options": [["auto", "GPU 60 fps (default)"], ["software", "Software"]]}
+  ]
+}
