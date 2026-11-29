@@ -8,7 +8,8 @@
  */
 const path = require('path');
 const APP = path.join(__dirname, '..', 'apps', 'swc_flex');
-const { SOURCES, decode, decodeSupport, EthanolReader, byKey } = require(path.join(APP, 'ethanol'));
+const { SOURCES, decode, decodeSupport, EthanolReader, byKey, ramSource, candidates } = require(path.join(APP, 'ethanol'));
+const RO = require(path.join(__dirname, '..', 'kit', 'runtime', 'readonly-diag'));
 const { plan, unitOf, toUnit, toLitres } = require(path.join(APP, 'blend'));
 const { History, MAX_GAP } = require(path.join(APP, 'history'));
 const { TankLearner, HOLD_MS } = require(path.join(APP, 'tank'));
@@ -17,6 +18,7 @@ let failures = 0;
 const tests = [];
 function test(name, fn) { tests.push([name, fn]); }
 function eq(a, b, msg) { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error((msg || 'expected') + ': ' + JSON.stringify(b) + ', got ' + JSON.stringify(a)); }
+function ok(c, msg) { if (!c) throw new Error(msg || 'not ok'); }
 function near(a, b, tol, msg) { if (!(Math.abs(a - b) <= tol)) throw new Error((msg || 'expected') + ' ~' + b + ', got ' + a); }
 
 const D550 = byKey('550D'), OBD = byKey('OBD52');
@@ -151,6 +153,46 @@ test('reader: the probe also asks whether the DME lists PID 52; polls don\'t', a
 });
 
 /* ---------- fill-up ---------- */
+test('read-only link: 23 only for the exact memory reads listed when it was made', () => {
+    const mem = RO.memoryRequests([{ target: 0x12, address: 0x50001234, size: 4 }]);
+    const throws = (f, msg) => { let ok = false; try { f(); } catch (e) { ok = /read-only/.test(e.message); } if (!ok) throw new Error(msg); };
+    RO.check(0x12, 0x23, [0x14, 0x50, 0x00, 0x12, 0x34, 4], false, mem);                       // the listed one
+    throws(() => RO.check(0x12, 0x23, [0x14, 0x50, 0x00, 0x12, 0x35, 4], false, mem), 'another address');
+    throws(() => RO.check(0x12, 0x23, [0x14, 0x50, 0x00, 0x12, 0x34, 8], false, mem), 'more bytes');
+    throws(() => RO.check(0x40, 0x23, [0x14, 0x50, 0x00, 0x12, 0x34, 4], false, mem), 'another unit');
+    throws(() => RO.check(0x12, 0x23, [0x14, 0x50, 0x00, 0x12, 0x34, 4], false), 'no list: no 23 at all');
+    throws(() => RO.check(0xDF, 0x23, [0x14, 0x50, 0x00, 0x12, 0x34, 4], true, mem), 'never functional');
+    throws(() => RO.check(0x12, 0x3D, [0x14, 0x50, 0x00, 0x12, 0x34, 4, 0], false, mem), 'writing memory (3D) stays refused');
+    throws(() => RO.memoryRequests([{ target: 0x12, address: 0x50001234, size: 64 }]), 'at most 8 bytes');
+    throws(() => RO.memoryRequests([{ target: 0xDF, address: 1, size: 1 }]), 'one unit');
+    RO.check(0x12, 0x22, [0x55, 0x0D], false, mem);                                              // reads stay as they were
+    eq(Object.isFrozen(mem) && Object.isFrozen(mem[0]), true, 'fixed once made');
+});
+test('RAM channel: the source from bm3_ram.js; 23 14 <address> <size> -> 63 <bytes>, decoded as its type', () => {
+    eq(ramSource({ address: null }), null, 'no address: no source');
+    eq(ramSource({ address: 'nonsense' }), null);
+    const raw = ramSource({ address: '0x50001234', type: null });
+    eq([raw.key, raw.sid, raw.data, raw.size], ['RAM', 0x23, [0x14, 0x50, 0x00, 0x12, 0x34, 4], 4]);
+    const r1 = decode(raw, [0x63, 25, 0, 0, 0]);
+    eq(r1.state, 'raw', 'type not set: shown, not used');
+    ok(r1.candidates.some((c) => c.type === 'u8_255' && c.value === 9.8), JSON.stringify(r1.candidates));
+    const f = Buffer.alloc(4); f.writeFloatBE(9.6, 0);
+    const typed = ramSource({ address: '0x50001234', type: 'f32' });
+    eq(decode(typed, [0x63].concat(Array.from(f))).value, 9.6);
+    eq(decode(typed, [0x7F, 0x23, 0x31]).state, 'refused');
+    eq(decode(typed, [0x63, 1]).state, 'bad', 'too short');
+    ok(candidates([0x03, 0xD4, 0, 0]).some((c) => c.type === 'u16_100' && c.value === 9.8), '980 / 100');
+});
+test('reader: with a RAM channel, Auto uses it first when it reads above 0 %', async () => {
+    const ram = ramSource({ address: '0x50001234', type: 'u8_255' });
+    const asked = {};
+    const read = (s) => { asked[s.key] = (asked[s.key] || 0) + 1; return Promise.resolve(s.key === 'RAM' ? [0x63, 25, 0, 0, 0] : s.key === '550D' ? ok550(0) : s.key === 'OBD52' ? okObd(0) : null); };
+    const r = new EthanolReader(read, { prefer: () => 'auto', sources: [ram].concat(SOURCES) });
+    eq(await r.poll(), 'RAM');
+    eq(r.current().value, 9.8);
+    await r.poll();
+    eq(asked.RAM, 2, 'then read alone');
+});
 test('plan: reaches the target (60 l tank, 24 l at E49 -> E30 with E85 and E10)', () => {
     const p = plan({ tank: 60, nowL: 24, nowE: 49, target: 30, e85: 85, pump: 10 });
     eq([p.room, p.e85L, p.pumpL, p.result, p.reachable], [36, 3.5, 32.5, 30, true]);

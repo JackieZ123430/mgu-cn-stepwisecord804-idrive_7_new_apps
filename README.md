@@ -62,10 +62,26 @@ button is held. Version 0.6 read the engine speed the car sends to the head unit
 it stays the real engine speed. bootmod3 moves only the needle the instrument cluster draws, and no other
 engine-speed value reaches the head unit. So it can't be read that way.
 
-Two ways remain to read bootmod3's E% automatically. Best: bootmod3 writes it into the DME's standard
-ethanol value (`550D`, or OBD-II PID 52), and this app reads it with no change. Or: bootmod3 says at which
-memory address its *Flex Ethanol %* RAM channel is, for your DME software, and the DME answers a memory read
-from the head unit; the app's read-only layer would then need one exception for that address.
+**The bootmod3 RAM channel (ready, needs the address).** bootmod3 keeps E% in its *Flex Ethanol %* RAM
+channel. Its address isn't public (bootmod3 keeps its CustomROM symbol tables to itself) and moves with
+the DME's software version and bootmod3 updates. Once bootmod3 gives you the address for your car:
+
+1. On GitHub, edit `apps/swc_flex/bm3_ram.js` on `main`: set `address: '0x…'`, leaving `type: null` for
+   now. Then update Flex Fuel in the MGU Store.
+2. The Source page then reads that address (one memory read, `23 14 <address> 04`) and shows every way
+   its bytes could be a percentage ("could be: u8_255 9.8% · u16_100 9.8% …").
+3. Set `type` in `bm3_ram.js` to the one that matches your flex gauge, and update again. *Auto* uses the
+   channel first.
+
+The read-only link allows exactly that one read (`kit/readonly-diag.js` `opts.memory`): no other address,
+size or unit, and no other write or session. If the DME refuses it ("refused: …" on the Source page), it
+doesn't take memory reads from the head unit, and this can't work. Ask bootmod3 support for the address,
+or better, ask them to write E% into the DME's standard ethanol value (`550D` / OBD-II PID 52). Then *Auto*
+reads it with no change at all.
+
+**Not possible: the sensor's own CAN frame.** The kit's ethanol analyser sends E% on CAN (ID `0x0EC`, or
+`0x0ED`, byte 0 = %) to the DME. The head unit isn't on that bus: it gets only the signals BMW's gateway
+passes on, and apps have no raw CAN access.
 
 When every source answers 0 %, the Ethanol page asks whether your flex gauge shows more, and offers
 **Set by hand**. **Read E% from › By hand** is the same choice in Settings. You then set E% to what

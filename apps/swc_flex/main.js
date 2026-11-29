@@ -27,7 +27,11 @@ const mgu = require('./kit/mgu');
 const G = require('./kit/gauges');
 const { withAlpha } = require('./kit/canvas');
 const { ReadOnlyDiag } = require('./kit/readonly-diag');
-const { SOURCES, DME, EthanolReader, byKey } = require('./ethanol');
+const { SOURCES: STANDARD, DME, EthanolReader, ramSource } = require('./ethanol');
+// bootmod3's RAM channel (bm3_ram.js), asked first when its address is set
+const RAM = (() => { try { return ramSource(require('./bm3_ram')); } catch (e) { return null; } })();
+const SOURCES = RAM ? [RAM].concat(STANDARD) : STANDARD;
+const byKey = (key) => SOURCES.filter((s) => s.key === key)[0] || null;
 const { plan, unitOf, toUnit, toLitres } = require('./blend');
 const { History } = require('./history');
 const { TankLearner } = require('./tank');
@@ -66,20 +70,21 @@ mgu.run({
         const pumpName = () => PUMP_NAMES[settings.get('pumpName')] || PUMP_NAMES.pump;
 
         /* ---------- the diagnostic link (reading only) and the reader ---------- */
-        const link = new ReadOnlyDiag(ctx.signals, log);
+        // (the one memory read the link will send: bootmod3's channel, when its address is set)
+        const link = new ReadOnlyDiag(ctx.signals, log, RAM ? { memory: [{ target: DME, address: RAM.address, size: RAM.size }] } : undefined);
         link.init().then(() => log.info('diagnostic link ready'), (e) => log.warn('diagnostic link: ' + e));
         const READ_MS = 1500;
         // (a link that never answers, e.g. one still starting, counts as no answer after 3 x its timeout)
         const read = (s) => Promise.race([
             link.physical(DME, s.sid, s.data, READ_MS,
-                (r) => (r[0] === s.sid + 0x40 && r[1] === s.data[0]) || (r[0] === 0x7F && r[1] === s.sid)),
+                (r) => (r[0] === s.sid + 0x40 && (s.ram || r[1] === s.data[0])) || (r[0] === 0x7F && r[1] === s.sid)),
             new Promise((res) => setTimeout(() => res(null), 3 * READ_MS)),
         ]);
         // (by hand: the DME is still asked, as Auto, so the Source page shows what it says)
         // the setting: 'auto', 'manual' or a source's key; anything else (a choice an older version had) is Auto
         const sourceSet = () => { const s = settings.get('source'); return s === 'manual' || byKey(s) ? s : 'auto'; };
         // (by hand: the DME is still asked, as Auto, so the Source page shows what it says)
-        const reader = new EthanolReader(read, { prefer: () => (sourceSet() === 'manual' ? 'auto' : sourceSet()) });
+        const reader = new EthanolReader(read, { prefer: () => (sourceSet() === 'manual' ? 'auto' : sourceSet()), sources: SOURCES });
 
         const history = new History(path.join(ctx.dataDir, 'ethanol-history.json'), { log }).load();
         const learner = new TankLearner(path.join(ctx.dataDir, 'tank.json'), { log }).load();
@@ -327,8 +332,10 @@ mgu.run({
             cv.text('Using: ' + (manual() ? 'your setting, by hand' : using) + '  ·  setting: ' + setText, 48, G.TOP + 108, 20, t.dim);
             G.button(cv, t, 1300, G.TOP + 52, 252, 56, 'Check again', () => { reader.reprobe(); link.wake(DME); if (timer) clearTimeout(timer); timer = setTimeout(tick, 0); return render(); }, { key: 'probe' });
 
+            if (!RAM) cv.text('bootmod3 RAM channel: no address set (apps/swc_flex/bm3_ram.js)', 48, G.TOP + 130, 18, t.dim, { literal: true });
+            const step = SOURCES.length > 2 ? 96 : 120;
             SOURCES.forEach((s, i) => {
-                const y = G.TOP + 150 + i * 120, res = reader.results[s.key];
+                const y = G.TOP + (SOURCES.length > 2 ? 140 : 160) + i * step, res = reader.results[s.key];
                 cv.fillRect(48, y - 18, 1504, 1, withAlpha(t.tick, 0.3));
                 cv.text(s.label, 48, y + 14, 26, t.text, { font: 'bold' });
                 const req = (s.sid < 16 ? '0' : '') + s.sid.toString(16).toUpperCase() + ' ' + s.data.map((b) => (b < 16 ? '0' : '') + b.toString(16).toUpperCase()).join(' ');
@@ -338,7 +345,13 @@ mgu.run({
                     if (res.state === 'ok') { state = 'answers ' + res.value + ' %'; col = t.ok || t.text; }
                     else if (res.state === 'refused') { state = 'refused: ' + (NRC[res.nrc] || 'NRC ' + res.nrc); col = t.warn; }
                     else if (res.state === 'none') { state = 'no answer'; col = t.warn; }
+                    else if (res.state === 'raw') { state = 'answers: set its type (below)'; col = t.text; }
                     else { state = 'unexpected reply'; col = t.warn; }
+                }
+                if (s.ram && res && res.candidates) {
+                    // every way the bytes could be a percentage: the one matching the flex gauge is bm3_ram.js's type
+                    const list = res.candidates.map((c) => c.type + ' ' + c.value + '%').join('  ·  ');
+                    cv.text('could be: ' + (list || 'no reading in 0-100 %') + (s.type ? '  (type: ' + s.type + ')' : ''), 48, y + 74, 17, t.dim, { literal: true });
                 }
                 cv.text(state, 1552, y + 14, 26, col, { align: 'right', font: 'bold' });
                 if (res) cv.text((res.raw ? 'reply ' + res.raw + '  ·  ' : '') + ago(Date.now() - res.at), 1552, y + 46, 18, t.dim, { align: 'right', literal: true });
@@ -350,11 +363,7 @@ mgu.run({
                         sup && sup.state === 'ok' && sup.pid52 ? t.text : t.dim, { literal: true });
                 }
             });
-            const notes = [
-                'MHD, bootmod3 or any flex kit: the sensor feeds the DME, but a tune may keep the reading to itself (bootmod3 does): then both answer 0 %. Set E% by hand.',
-                'Ignition on: the DME doesn\'t answer while the car sleeps. Close the app while flashing the DME. Reading only: nothing is written.',
-            ];
-            notes.forEach((n, i) => cv.text(n, 48, p.y + p.h - 52 + i * 26, 18, t.dim));
+            cv.text('Reading only, nothing is written. Ignition on: the DME doesn\'t answer while the car sleeps. Close the app while flashing the DME.', 48, p.y + p.h - 20, 18, t.dim);
         }
 
         /* ---------- frame ---------- */
