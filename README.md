@@ -50,10 +50,18 @@ to read E% (MHD's known requests are controls: `2F 01` map, `2F 02` flap, `2F 03
 | BMW identifier `550D` ("Prozent Alkohol im Kraftstoff") | `22 55 0D` | `62 55 0D xx`: xx × 100 / 255 % |
 | OBD-II PID `52` (ethanol fuel %) | `01 52` | `41 52 xx`: xx × 100 / 255 % |
 
-Which of them a tune fills isn't documented, and it **hasn't been checked on an MHD or BM3 car
-yet**. *Auto* uses the first source that answers above 0 %. If neither works on your car, the Source
-page shows what each one answered: send that (or a photo) and support can be added. A value a tune
-keeps only in its own memory (what MHD's or BM3's app logs) can't be read this way.
+Which of them a tune fills isn't documented. *Auto* uses the first source that answers above 0 %.
+**On a bootmod3 car both answered 0 %** while the flex gauge showed E9-10. The app decodes `550D`
+exactly as BMW defines it (one byte, × 100/255), so the DME itself says 0: the tune keeps the sensor's
+reading in its own memory, which BM3's app logs. That memory can't be read this way (reading only, no
+memory access).
+
+When every source answers 0 %, the Ethanol page asks whether your flex gauge shows more, and offers
+**Set by hand**. **Read E% from › By hand** is the same choice in Settings. You then set E% to what
+your gauge shows: with − and + on the page, or in Settings. The fill-up planner and the history use
+it. Set it again after each fill-up, or let the planner's *Ends at* value be your new E% once the
+fuel has mixed. The Source page keeps showing what the DME answers, in case a tune update starts
+filling one of them.
 
 **Safety.** It only reads. Requests go through the kit's `readonly-diag.js`, which refuses anything
 but reading requests before they leave the head unit: no writes, no sessions, no memory access. It

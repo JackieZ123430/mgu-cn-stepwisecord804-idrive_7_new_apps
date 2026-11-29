@@ -75,7 +75,8 @@ mgu.run({
                 (r) => (r[0] === s.sid + 0x40 && r[1] === s.data[0]) || (r[0] === 0x7F && r[1] === s.sid)),
             new Promise((res) => setTimeout(() => res(null), 3 * READ_MS)),
         ]);
-        const reader = new EthanolReader(read, { prefer: () => settings.get('source') || 'auto' });
+        // (by hand: the DME is still asked, as Auto, so the Source page shows what it says)
+        const reader = new EthanolReader(read, { prefer: () => { const s = settings.get('source'); return !s || s === 'manual' ? 'auto' : s; } });
 
         const history = new History(path.join(ctx.dataDir, 'ethanol-history.json'), { log }).load();
         const learner = new TankLearner(path.join(ctx.dataDir, 'tank.json'), { log }).load();
@@ -129,7 +130,7 @@ mgu.run({
             try {
                 if (!demo()) {
                     await reader.poll();
-                    const c = reader.current();
+                    const c = settings.get('source') === 'manual' ? { value: num('manualE', 10), at: Date.now() } : reader.current();
                     if (c && c.at > Date.now() - 1000) history.add(c.value, c.at);
                 }
             } catch (e) { log.warn('read: ' + (e && e.message || e)); }
@@ -154,11 +155,22 @@ mgu.run({
         });
         process.on('exit', () => history.flush());
 
-        /** The E% shown: { value, source, at, demo } or null. */
+        /** The E% shown: { value, source, at, demo, manual } or null. */
+        const manual = () => settings.get('source') === 'manual';
         function reading() {
             if (demo()) return { value: demoValue(Date.now()), source: 'DEMO', at: Date.now(), demo: true };
+            if (manual()) return { value: num('manualE', 10), source: 'MANUAL', at: Date.now(), manual: true };
             return reader.current();
         }
+        const fromText = (r) => (r.demo ? 'sample data (no diagnostic link)' : r.manual ? 'set by hand' : 'from ' + byKey(r.source).short);
+        /** Every source that answered says 0 %: with a sensor fitted, the tune keeps its reading to itself (bootmod3
+         * does; the DME's own identifiers then stay at 0). */
+        const zeroOnly = () => {
+            const ok = SOURCES.map((s) => reader.results[s.key]).filter((x) => x && x.state === 'ok');
+            return ok.length > 0 && ok.every((x) => x.value === 0);
+        };
+        const setManual = () => { settings.set('source', 'manual'); return render(); };
+        const stepE = (by) => () => { settings.set('manualE', Math.max(0, Math.min(100, Math.round(num('manualE', 10)) + by))); return render(); };
 
         /* ---------- Ethanol ---------- */
         function drawEthanol(cv, t) {
@@ -173,8 +185,17 @@ mgu.run({
                 cv.text('% ethanol', cx, 292, 22, t.dim, { align: 'center', font: 'bold' });
                 G.bar(cv, t, 64, 322, 680, 60, { value: v, min: 0, max: 100, head: false, ticks: [0].concat(MARKS, [100]),
                     labels: MARKS.map((m) => ({ value: m, text: 'E' + m })) });
-                const src = r.demo ? 'sample data (no diagnostic link)' : 'from ' + byKey(r.source).short;
-                cv.text(src + '  ·  ' + (r.demo ? 'live' : ago(Date.now() - r.at)), cx, p.y + p.h - 22, 20, t.dim, { align: 'center' });
+                cv.text(fromText(r) + (r.demo || r.manual ? '' : '  ·  ' + ago(Date.now() - r.at)), cx, p.y + p.h - 22, 20, t.dim, { align: 'center' });
+                if (r.manual) {
+                    // set by hand: from the flex gauge (bootmod3's, MHD's app); in steps of 1 %
+                    G.button(cv, t, 64, 400, 120, 64, '-', stepE(-1), { key: 'e-minus' });
+                    G.button(cv, t, 624, 400, 120, 64, '+', stepE(1), { key: 'e-plus' });
+                    cv.text('Set it to what your flex gauge shows', 404, 444, 20, t.dim, { align: 'center' });
+                } else if (zeroOnly() && !r.demo) {
+                    cv.text('The DME answers 0 %. Does your flex gauge show more?', 404, 414, 21, t.warn, { align: 'center', font: 'bold' });
+                    cv.text('Then your tune keeps the sensor\'s reading to itself (bootmod3 does).', 404, 442, 18, t.dim, { align: 'center' });
+                    G.button(cv, t, 254, 462, 300, 56, 'Set by hand', setManual, { key: 'to-manual' });
+                }
             } else {
                 const tried = SOURCES.some((s) => reader.results[s.key]);
                 cv.text(tried ? 'The DME reports no E%' : 'Reading the DME...', 404, 230, 34, tried ? t.warn : t.dim, { align: 'center', font: 'bold' });
@@ -236,8 +257,9 @@ mgu.run({
             row(G.TOP + 50, 'Fuel in the tank', vol(tank.l), u.name, (tank.demo ? 'sample data' : tank.live ? 'from the car' : 'set by hand (the car sent none)') + of,
                 tank.live ? null : () => { handL = Math.max(0, tank.l - stepL); return render(); },
                 tank.live ? null : () => { handL = Math.min(size, tank.l + stepL); return render(); }, 'fill-l');
-            row(G.TOP + 140, 'Ethanol in it now', Math.round(nowE), '%', r ? (r.demo ? 'sample data' : 'measured, ' + byKey(r.source).short) : 'set by hand (no reading)',
-                r ? null : step('manualE', -5, 0, 100, 10), r ? null : step('manualE', 5, 0, 100, 10), 'fill-e');
+            const byHand = !r || r.manual;
+            row(G.TOP + 140, 'Ethanol in it now', Math.round(nowE), '%', r && !r.manual ? (r.demo ? 'sample data' : 'measured, ' + byKey(r.source).short) : 'set by hand' + (r ? '' : ' (no reading)'),
+                byHand ? step('manualE', -1, 0, 100, 10) : null, byHand ? step('manualE', 1, 0, 100, 10) : null, 'fill-e');
             row(G.TOP + 230, 'Target', target, '%', 'E' + target + ' = ' + target + ' % ethanol, with a full tank', step('target', -5, 0, 100, 30), step('target', 5, 0, 100, 30), 'fill-target');
             row(G.TOP + 320, 'E85 at the station', e85, '%', 'often 70 - 85 %, less in winter: see the pump\'s label', step('e85Share', -5, 50, 85, 85), step('e85Share', 5, 50, 85, 85), 'fill-e85');
             cv.text(pn + ': ' + pump + ' % ethanol (Settings)', 44, G.TOP + 418, 18, t.dim);
@@ -298,7 +320,8 @@ mgu.run({
             const linkText = link.available ? 'Diagnostic link ready' : link.error ? 'No diagnostic link: ' + link.error : 'Diagnostic link: waiting';
             cv.text(linkText, 48, G.TOP + 76, 22, link.available ? t.text : t.warn, { font: 'bold', literal: true });
             const using = reader.using ? byKey(reader.using).label : 'none yet';
-            cv.text('Using: ' + using + '  ·  setting: ' + (settings.get('source') === 'auto' ? 'Auto' : byKey(settings.get('source')).label), 48, G.TOP + 108, 20, t.dim);
+            const setting = settings.get('source'), setText = setting === 'auto' ? 'Auto' : setting === 'manual' ? 'By hand (' + Math.round(num('manualE', 10)) + ' %)' : byKey(setting).label;
+            cv.text('Using: ' + (manual() ? 'your setting, by hand' : using) + '  ·  setting: ' + setText, 48, G.TOP + 108, 20, t.dim);
             G.button(cv, t, 1300, G.TOP + 52, 252, 56, 'Check again', () => { reader.reprobe(); link.wake(DME); if (timer) clearTimeout(timer); timer = setTimeout(tick, 0); return render(); }, { key: 'probe' });
 
             SOURCES.forEach((s, i) => {
@@ -325,7 +348,7 @@ mgu.run({
                 }
             });
             const notes = [
-                'MHD, bootmod3 or any flex kit: the sensor feeds the DME; which of these a tune fills differs. 0 % can also mean no sensor reading.',
+                'MHD, bootmod3 or any flex kit: the sensor feeds the DME, but a tune may keep the reading to itself (bootmod3 does): then both answer 0 %. Set E% by hand.',
                 'Ignition on: the DME doesn\'t answer while the car sleeps. Close the app while flashing the DME. Reading only: nothing is written.',
             ];
             notes.forEach((n, i) => cv.text(n, 48, p.y + p.h - 52 + i * 26, 18, t.dim));
