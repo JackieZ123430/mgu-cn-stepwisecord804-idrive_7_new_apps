@@ -37,7 +37,7 @@ const STAGES = { P: 'P', R: 'R', N: 'N', D: 'D', 1: 'P', 2: 'R', 3: 'N', 4: 'D' 
 const SPEED_MAX = { kmh: [260, 330], mph: [160, 200] };
 const DEFAULT_THEME = 'classic';
 // the settings that change the layout (the others are read as they're used)
-const LAYOUT_KEYS = ['clusterLayout', 'design', 'unit', 'speedMaxKmh', 'speedMaxMph', 'tachMax', 'redline'];
+const LAYOUT_KEYS = ['clusterLayout', 'design', 'unit', 'speedMaxKmh', 'speedMaxMph', 'tachMax', 'redline', 'maxPower', 'maxTorque'];
 
 const gearOf = (x) => (typeof x === 'number' ? (x >= 3 && x <= 12 ? x - 2 : x === 1 ? -1 : x === 2 ? 0 : undefined) : GEARS[x]);
 
@@ -166,7 +166,9 @@ class Driver {
         const speedMax = SPEED_MAX[unit].indexOf(want) >= 0 ? want : SPEED_MAX[unit][0];
         const tachMax = [6000, 7000, 8000, 9000, 10000].indexOf(Number(this.get('tachMax', 8000))) >= 0 ? Number(this.get('tachMax', 8000)) : 8000;
         const redline = Number(this.get('redline', 7000)) || null;
-        return { unit, speedMax, tachMax, redline: redline && redline < tachMax ? redline : null, tankSize: Number(this.get('tankSize', 60)) || 60 };
+        const most = (k, d, lo, hi) => { const x = Number(this.get(k, d)); return x >= lo && x <= hi ? x : d; };
+        return { unit, speedMax, tachMax, redline: redline && redline < tachMax ? redline : null, tankSize: Number(this.get('tankSize', 60)) || 60,
+            maxPower: most('maxPower', 250, 50, 1000), maxTorque: most('maxTorque', 500, 100, 2000) };
     }
 
     /* ---------- samples ---------- */

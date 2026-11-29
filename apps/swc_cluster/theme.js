@@ -12,7 +12,7 @@
  * A theme (themes/<id>.json):
  *   { "schema": 1, "name": "Classic", "target": "panel" | "map",
  *     "background": { "top", "bottom", "glow" },               colours (glow: its alpha is how strong)
- *     "pieces": [ { "type": "dial" | "text" | "bar" | "arc" | "shape" | "map", ...see PIECES }, ... ] }   later on top
+ *     "pieces": [ { "type": "dial" | "text" | "icon" | "bar" | "arc" | "shape" | "map", ...see PIECES }, ... ] }   later on top
  * target: panel = the whole cluster (1920 x 720), over the factory gauges; map = the centre window (1088 x 480)
  * only, the factory dials stay (the cluster in map view).
  * A "map" piece (one, panel designs only) is a window where the phone's map from Maps on cluster
@@ -34,7 +34,9 @@
         bar: GAUGE,
         arc: GAUGE,
     };
-    const MAX_PIECES = 60, MAX_LAYERS = 60;       // cluster-render: 64 effect layers a client
+    const MAX_PIECES = 60, MAX_LAYERS = 60;
+    // the icon piece's pictures (drawn into the glyph atlas by tools/make_cluster_art.js; layout.ICONS)
+    const ICON_NAMES = ['oil', 'coolant', 'fuel', 'gearbox', 'bluetooth', 'phone', 'battery', 'left', 'right', 'up', 'down', 'warning'];       // cluster-render: 64 effect layers a client
 
     /* Each field: [default, kind, a, b]: kind 'n' number a..b, 'c' colour, 'e' one of a, 's' text up to a chars,
      * 'b' true/false, 'v' a number a..b or the word 'auto' */
@@ -47,8 +49,10 @@
             tickColor: ['#ffffff', 'c'], minorColor: ['#aeb5c4', 'c'], tickWidth: [6.5, 'n', 0, 30], minorWidth: [3, 'n', 0, 30],
             tickOuter: [0.92, 'n', 0.2, 1], tickLength: [0.13, 'n', 0, 0.8], minorLength: [0.06, 'n', 0, 0.8],
             labels: [true, 'b'], labelColor: ['#ffffff', 'c'], labelSize: ['auto', 'v', 0.02, 0.3], labelRadius: [0.66, 'n', 0.1, 1.2],
+            labelFrom: ['auto', 'v', -1000, 100000], labelSlant: [0, 'n', -0.5, 0.5],
             caption: ['auto', 's', 12], captionColor: ['#98a1b3', 'c'], captionSize: [0.045, 'n', 0.01, 0.3], captionY: [0.42, 'n', -1, 1],
             red: ['redline', 'v', 0, 100000], redColor: ['#e01a14e6', 'c'], redInner: [0.925, 'n', 0.1, 1.1], redOuter: [0.948, 'n', 0.1, 1.1],
+            redTickColor: ['#00000000', 'c'],
             needleColor: ['#ff5c1f', 'c'], needleWidth: [18, 'n', 2, 80], needleLength: [0.84, 'n', 0.1, 1.2], needleTail: [0.12, 'n', 0, 0.6],
             needleTip: [0.3, 'n', 0, 1], needleShine: [0.35, 'n', 0, 1], needleInner: [0, 'n', 0, 0.95], needleGlow: [0, 'n', 0, 40],
             capColor: ['#101318', 'c'], capRim: ['#8c94a3', 'c'], capSize: [0.09, 'n', 0, 0.5],
@@ -56,7 +60,11 @@
         text: {
             value: ['speed', 'e', VALUES.text], text: ['', 's', 12], x: [960, 'n', -400, 2400], y: [245, 'n', -400, 1200],
             height: [150, 'n', 8, 400], cells: [3, 'n', 1, 12], align: ['right', 'e', ['left', 'center', 'right']],
-            color: ['#ffffff', 'c'], tight: [true, 'b'],
+            color: ['#ffffff', 'c'], tight: [true, 'b'], font: ['mono', 'e', ['mono', 'proportional']], slant: [0, 'n', -0.5, 0.5],
+            upper: [false, 'b'], percent: [false, 'b'], of: ['auto', 'v', 1, 100000],
+        },
+        icon: {
+            icon: ['fuel', 'e', ICON_NAMES], x: [960, 'n', -400, 2400], y: [360, 'n', -400, 1200], size: [40, 'n', 8, 400], color: ['#ffffff', 'c'],
         },
         arc: {
             value: ['fuel', 'e', VALUES.arc], x: [960, 'n', -400, 2400], y: [360, 'n', -400, 1200], radius: [280, 'n', 10, 720],
@@ -65,8 +73,9 @@
             low: ['auto', 'v', -1000, 100000], lowColor: ['#ff8c1a', 'c'], high: ['auto', 'v', -1000, 100000], highColor: ['#ff3326', 'c'],
         },
         shape: {
-            kind: ['rect', 'e', ['rect', 'circle']], x: [960, 'n', -400, 2400], y: [360, 'n', -400, 1200], w: [400, 'n', 2, 1920], h: [200, 'n', 2, 720],
-            radius: [16, 'n', 0, 360], fill: ['#0b0e14', 'c'], border: ['#2a303b', 'c'], borderWidth: [2, 'n', 0, 40],
+            kind: ['rect', 'e', ['rect', 'circle', 'car']], x: [960, 'n', -400, 2400], y: [360, 'n', -400, 1200], w: [400, 'n', 2, 1920], h: [200, 'n', 2, 720],
+            radius: [16, 'n', 0, 360], fill: ['#0b0e14', 'c'], fill2: ['#00000000', 'c'], border: ['#2a303b', 'c'], borderWidth: [2, 'n', 0, 40],
+            fadeX: [0, 'n', 0, 960],
         },
         map: {
             x: [960, 'n', 0, 1920], y: [360, 'n', 0, 720], w: [900, 'n', 64, 1920], h: [520, 'n', 32, 720],
@@ -74,7 +83,7 @@
         },
         bar: {
             value: ['fuel', 'e', VALUES.bar], x: [960, 'n', -400, 2400], y: [590, 'n', -400, 1200], w: [400, 'n', 2, 1920], h: [16, 'n', 2, 720],
-            vertical: [false, 'b'], segments: [0, 'n', 0, 60], gap: [4, 'n', 0, 40],
+            vertical: [false, 'b'], segments: [0, 'n', 0, 60], gap: [4, 'n', 0, 40], bend: [0, 'n', -200, 200],
             min: ['auto', 'v', -1000, 100000], max: ['auto', 'v', -1000, 100000], color: ['#ffffff', 'c'], track: ['#292e38', 'c'],
             low: ['auto', 'v', -1000, 100000], lowColor: ['#ff8c1a', 'c'], high: ['auto', 'v', -1000, 100000], highColor: ['#ff3326', 'c'],
         },
@@ -146,5 +155,5 @@
         return { theme: out, problems, layers };
     }
 
-    return { normalize, color, PIECES, BACKGROUND, VALUES, SIZES, MAX_PIECES, MAX_LAYERS, layersOf };
+    return { normalize, color, PIECES, BACKGROUND, VALUES, SIZES, MAX_PIECES, MAX_LAYERS, ICON_NAMES, layersOf };
 }));

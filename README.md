@@ -148,12 +148,16 @@ the app's own theme code and shaders, so what it shows is what the cluster draws
 - **Start from** a built-in design (Sport, Classic, Cockpit, Cockpit Map, Track, Centre Minimal) or a blank one.
 - **Draws on** the whole cluster (over the factory gauges) or the map window only (1088 × 480 in the middle,
   the factory dials stay; the cluster needs the map view).
-- **Pieces:** dials (speed, engine speed, coolant, oil, fuel, torque, power in kW or hp: scale, angles, colours, ticks, numbers, red zone,
-  needle with glow and a start ring, cap), readouts (speed, engine speed, gear, unit, temperatures, outside
-  temperature, fuel, range, odometer, clock, torque, power, or your own text), bars (across or upright, one
-  band or segments), arc gauges (one band or segments), shapes (panels and discs: fill, border, rounded
-  corners) and a map window. Click a
-  piece to change it; drag to move, arrow keys nudge; later pieces draw on top.
+- **Pieces:** dials (speed, engine speed, coolant, oil, fuel, torque, power in kW or hp: scale, angles, colours,
+  ticks, numbers (from any value, upright or slanted), red zone (and red ticks in it), needle with glow and a
+  start ring, cap), readouts (speed, engine speed, gear, unit, temperatures, outside temperature, fuel, range,
+  odometer, clock, torque, power, or your own text: fixed-width or proportional letters, slant, CAPITALS, or as a
+  percentage), icons (oil, coolant, fuel, gearbox, Bluetooth, phone, battery, arrows, warning: the app's own
+  drawings), bars (across or upright, one band or segments, straight or bent), arc gauges (one band or segments),
+  shapes (panels, discs and a plain car seen from above: fill or gradient, border, rounded corners, fading ends)
+  and a map window. Click a piece to change it; drag to move, arrow keys nudge; later pieces draw on top.
+- **Reference picture…** lays a photo of the look you want over the cluster, see-through, placed and sized in
+  the cluster's pixels, to line pieces up with exactly. It stays on the page, never in the design.
 - **Cockpit** and **Cockpit Map** follow the conventions of a virtual cockpit's classic and map views: black
   scales, white numerals and thin red glowing needles; the rev counter on the left (gear in its centre), the
   speedometer on the right (digital speed in its centre); segmented coolant and fuel gauges on the bottom edges;
@@ -165,8 +169,10 @@ the app's own theme code and shaders, so what it shows is what the cluster draws
   the speed and gear in the disc; an *Engine data* panel with power and torque ring gauges on the left; a
   *Vehicle data* panel on the right with oil, coolant, fuel and range around the middle (the car sends no tyre
   pressures the app can read); segmented coolant (50–130 °C) and fuel (R–1/1) gauges at the edges; odometer and
-  range along the top; oil and coolant bars, the time and outside temperature along the bottom. Set *Rev counter
-  up to* 10000 for a scale to 10. Power is worked out from the engine's torque (FES) and speed: P = T · n / 9549. Same rule: this
+  range along the top; oil and coolant bars, the time and outside temperature along the bottom; slanted
+  numerals, red ticks in the red, a plain car between the readings, icons by the values. Power and torque show
+  as a percentage of your engine's most: set *Engine's most power* and *Engine's most torque* in the app. Set
+  *Rev counter up to* 10000 for a scale to 10. Power is worked out from the engine's torque (FES) and speed: P = T · n / 9549. Same rule: this
   app's own shaders and font, no carmaker's name, badge, typeface or artwork.
 - **Pretend car:** sliders for the values, the unit and scales, *Map running* (a made-up map in the window),
   and a demo drive.

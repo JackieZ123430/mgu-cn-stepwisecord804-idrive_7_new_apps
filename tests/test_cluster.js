@@ -242,10 +242,10 @@ test('layout: shapes (panels, discs); upright segmented bars; torque, power and 
         { type: 'dial', value: 'torque' }, { type: 'dial', value: 'power' }] }).theme, ENV);
     const shapes = c.layers.filter((l) => l.shader === 'SHAPE');
     eq(shapes.map((l) => [l.x, l.y, l.w, l.h]), [[165, 195, 470, 330], [774, 174, 372, 372]], 'a circle is round: the smaller side');
-    eq(shapes.map((l) => l.uniforms.u_shape), [[0, 12, 2], [1, 16, 4]]);
+    eq(shapes.map((l) => l.uniforms.u_shape), [[0, 12, 2, 0], [1, 16, 4, 0]]);
     ok(shapes.every((l) => !l.role), 'shapes don\'t change with the car');
     const bar = c.layers.filter((l) => l.shader === 'BAR')[0];
-    eq([bar.uniforms.u_bar, bar.w, bar.h], [[1, 12, 6], 16, 240]);
+    eq([bar.uniforms.u_bar, bar.w, bar.h], [[1, 12, 6, 0], 16, 240]);
     eq(L.barState(bar.role, { coolant: 90 }).level, 0.5, 'fills upwards the same way');
     const caps = c.layers.filter((l) => l.role && l.role.text === 'static').map((l) => l.uniforms.u_text.map((i) => CHARS[i]).join('').trim());
     eq(caps, ['Nm', 'kW']);
@@ -258,6 +258,56 @@ test('layout: shapes (panels, discs); upright segmented bars; torque, power and 
     eq(txt({ text: 'power' }, { power: 237.6 }), '238');
     eq(txt({ text: 'hp' }, { hp: 318.6 }), '319');
     eq(txt({ text: 'torque' }, {}), '--');
+});
+test('layout: matching a photo: proportional and slanted letters, capitals, percentages, icons', () => {
+    const c = L.compile(T.normalize({ pieces: [
+        { type: 'text', value: 'static', text: 'Engine data', font: 'proportional', align: 'left', cells: 11, height: 36, x: 300, y: 100 },
+        { type: 'text', value: 'unit', upper: true, slant: 0.2, cells: 4, height: 40, x: 960, y: 300 },
+        { type: 'text', value: 'power', percent: true, cells: 3 },
+        { type: 'icon', icon: 'oil', size: 30, x: 100, y: 600, color: '#ff0000' }] }).theme, Object.assign({}, ENV, { maxPower: 300 }));
+    const t = c.layers.filter((l) => l.shader === 'TEXT');
+    const str = (l) => l.uniforms.u_text.map((i) => CHARS[i]).join('');
+    eq(t[0].uniforms.u_style, [1, 0, 0, 0], 'proportional, left');
+    eq(str(t[0]).trim(), 'Engine data');
+    eq(t[1].uniforms.u_style.slice(0, 3), [0, 1, 0.2], 'fixed width, right (the default), leaning');
+    ok(t[1].uniforms.u_style[3] > 0 && t[1].w > Math.round(40 * 2 / 3 * 0.9 * 4), 'a slant widens the layer by what leans out');
+    eq(L.textCodes(t[1].role, {}, { unit: 'mph' }).slice(0, 4).map((i) => CHARS[i]).join('').trim(), 'MPH');
+    eq(t[2].role.of, 300, 'power: 100 % is the engine\'s most (the setting)');
+    eq(L.textCodes(t[2].role, { power: 150 }, ENV).slice(0, 3).map((i) => CHARS[i]).join('').trim(), '50');
+    eq(L.textCodes(t[2].role, {}, ENV).slice(0, 3).map((i) => CHARS[i]).join('').trim(), '--');
+    eq(str(t[3]).charAt(0), L.ICONS.oil, 'an icon: one glyph');
+    eq([t[3].w, t[3].h], [Math.round(48 * 2 / 3), 48], 'its size is the picture\'s height (60 of the cell\'s 96 px)');
+    eq(T.ICON_NAMES.every((n) => CHARS.indexOf(L.ICONS[n]) > 0), true, 'every icon in the atlas');
+    ok(CHARS.length <= L.ATLAS.cols * L.ATLAS.glyphRows && L.ATLAS.rows === L.ATLAS.glyphRows + 1, 'glyphs, then a row of advances');
+    ok(/64\.0/.test(S.TEXT) && /96\.0/.test(S.TEXT) && L.ATLAS.cellW === 64 && L.ATLAS.cellH === 96, 'the shaders read advances from 64 x 96 cells');
+    eq(T.normalize({ pieces: [{ type: 'icon', icon: 'rocket' }] }).problems.length, 1, 'an unknown icon: fixed');
+});
+test('layout: matching a photo: dial numbers from 1 and slanted, red ticks; gradients, fading ends, a car; bent bars', () => {
+    const c = L.compile(T.normalize({ pieces: [
+        { type: 'dial', value: 'rpm', min: 0, start: -113, sweep: 229, labelFrom: 1000, labelSlant: 0.2, redTickColor: '#ff0000' },
+        { type: 'shape', kind: 'car', w: 120, h: 230, fill: '#a0a0a0', fill2: '#505050' },
+        { type: 'shape', kind: 'rect', w: 400, h: 2, fadeX: 90 },
+        { type: 'bar', value: 'coolant', vertical: true, x: 70, y: 360, w: 8, h: 300, bend: -10 },
+        { type: 'bar', value: 'fuel', x: 960, y: 600, w: 300, h: 6, bend: 12 }] }).theme, Object.assign({}, ENV, { tachMax: 10000, redline: 9000 }));
+    const dial = c.layers.filter((l) => l.shader === 'DIAL')[0].uniforms;
+    eq(dial.u_lab[0], 10, 'numbers 1..10');
+    near(dial.u_labx[1], 0.1, 1e-9, 'the first at 1000 of 10000');
+    eq(dial.u_labx[2], 0.2);
+    eq(dial.u_codes.slice(0, 3).map((i) => CHARS[i]).join('').trim(), '1');
+    eq(dial.u_codes.slice(27, 30).map((i) => CHARS[i]).join('').trim(), '10');
+    eq(dial.u_redt, [1, 0, 0, 1]);
+    const sh = c.layers.filter((l) => l.shader === 'SHAPE');
+    eq([sh[0].uniforms.u_shape[0], sh[0].uniforms.u_fill2], [2, T.color('#505050')], 'a car, shaded to the bottom');
+    eq(sh[1].uniforms.u_shape[3], 90);
+    const bars = c.layers.filter((l) => l.shader === 'BAR');
+    eq([bars[0].x, bars[0].w, bars[0].h, bars[0].uniforms.u_bar[3]], [56, 18, 300, -10], 'bowing left: the layer reaches out to the left');
+    eq([bars[1].y, bars[1].h, bars[1].w], [597, 18, 300], 'bowing down: the layer reaches down');
+    eq(L.barState(bars[0].role, { coolant: 90 }).level, 0.5);
+});
+test('driver: the engine\'s most power and torque (100 % on a percentage) from the settings', () => {
+    const r = rig({ maxPower: 300, maxTorque: 650 });
+    eq([r.d.env().maxPower, r.d.env().maxTorque], [300, 650]);
+    eq(rig({ maxPower: 'lots' }).d.env().maxPower, 250, 'not a number: the default');
 });
 test('pack: names() lists the files of a pack and of a plain folder', () => {
     const { execFileSync } = require('child_process');

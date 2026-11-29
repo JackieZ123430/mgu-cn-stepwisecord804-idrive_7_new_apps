@@ -36,20 +36,25 @@
         radius: 'Radius', width: 'Width', fade: 'Edge fade', fill: 'Without a map', frame: 'Frame', frameWidth: 'Frame width',
         needleInner: 'Needle starts at', needleGlow: 'Needle glow', segments: 'Segments (0: one band)', gap: 'Gap between segments',
         kind: 'Shape', vertical: 'Upright (fills upwards)', border: 'Border', borderWidth: 'Border width',
+        labelFrom: 'Numbers start at', labelSlant: 'Number slant', redTickColor: 'Ticks in the red (clear: as the others)',
+        font: 'Letters (mono: fixed width)', slant: 'Slant (italic)', upper: 'CAPITALS', percent: 'As a percentage', of: '100 % is',
+        icon: 'Icon', fill2: 'Fill at the bottom (clear: one colour)', fadeX: 'Ends fade over', bend: 'Bend (middle pushed by)',
     };
     const VALUE_NAMES = { speed: 'speed', rpm: 'engine speed', coolant: 'coolant °C', oil: 'oil °C', fuel: 'fuel %', fuelL: 'fuel litres',
         gear: 'gear', unit: 'speed unit', outside: 'outside °C', range: 'range', odometer: 'odometer', clock: 'clock',
         torque: 'torque Nm', power: 'power kW', hp: 'power hp', static: 'fixed text' };
-    const TYPE_NAMES = { dial: 'Dial', text: 'Readout', bar: 'Bar', arc: 'Arc', shape: 'Shape', map: 'Map window' };
+    const TYPE_NAMES = { dial: 'Dial', text: 'Readout', icon: 'Icon', bar: 'Bar', arc: 'Arc', shape: 'Shape', map: 'Map window' };
 
     /* ---------- the design ---------- */
     let raw = null, sel = -1, compiled = null, problems = [];
     const sim = { rpm: 4200, kmh: 120, gear: 'D4', fuel: 58, coolant: 92, oil: 104, outside: 14, torque: 420, unit: 'kmh', speedMax: 260, tachMax: 8000, redline: 7000,
+        maxPower: 250, maxTorque: 500,
         tank: 60, demo: false, map: true };
     const clone = (x) => JSON.parse(JSON.stringify(x));
 
     function env() {
-        return { unit: sim.unit, speedMax: sim.speedMax, tachMax: sim.tachMax, redline: sim.redline < sim.tachMax ? sim.redline : null, tankSize: sim.tank };
+        return { unit: sim.unit, speedMax: sim.speedMax, tachMax: sim.tachMax, redline: sim.redline < sim.tachMax ? sim.redline : null, tankSize: sim.tank,
+            maxPower: sim.maxPower, maxTorque: sim.maxTorque };
     }
     function values() {
         const ind = sim.kmh <= 0 ? 0 : sim.kmh * 1.03 + 1;            // the app's default speedometer (driver.js indicated)
@@ -235,7 +240,40 @@
         if (mv) { p.x = (Number(p.x) || 0) + mv[0]; p.y = (Number(p.y) || 0) + mv[1]; changed(false); syncXY(); ev.preventDefault(); }
         if (ev.key === 'Delete' || ev.key === 'Backspace') { removePiece(); ev.preventDefault(); }
     });
-    window.addEventListener('resize', overlay);
+    window.addEventListener('resize', () => { overlay(); placeReference(); });
+
+    /* ---------- a reference picture: a photo of the look you're after, over the cluster, to line pieces up with ----------
+     * Only on this page (never in the design): its place and size in the cluster's pixels, how much it shows. */
+    const ref = { x: 0, y: 0, w: 1920, opacity: 0.5, on: false };
+    function placeReference() {
+        const img = $('#refimg');
+        if (!img) return;
+        img.hidden = !ref.on;
+        const k = scaleNow();
+        Object.assign(img.style, { left: (ref.x * k) + 'px', top: (ref.y * k) + 'px', width: (ref.w * k) + 'px', opacity: String(ref.opacity) });
+    }
+    function referenceControls() {
+        const file = $('#ref-file');
+        if (!file) return;
+        file.addEventListener('change', () => {
+            const f = file.files && file.files[0];
+            if (!f) return;
+            const rd = new FileReader();
+            rd.onload = () => {
+                const img = $('#refimg');
+                img.onload = () => { ref.on = true; ref.x = 0; ref.y = 0; ref.w = compiled ? compiled.size[0] : 1920; syncRef(); placeReference(); $('#ref-box').hidden = false; };
+                img.src = String(rd.result);
+            };
+            rd.readAsDataURL(f);
+            file.value = '';
+        });
+        ['x', 'y', 'w', 'opacity'].forEach((k) => {
+            $('#ref-' + k).addEventListener('input', (e) => { ref[k] = Number(e.target.value) || 0; placeReference(); });
+        });
+        $('#ref-show').addEventListener('change', (e) => { ref.on = e.target.checked; placeReference(); });
+        $('#ref-clear').addEventListener('click', () => { ref.on = false; $('#refimg').removeAttribute('src'); $('#ref-box').hidden = true; placeReference(); });
+    }
+    function syncRef() { ['x', 'y', 'w', 'opacity'].forEach((k) => { $('#ref-' + k).value = ref[k]; }); $('#ref-show').checked = ref.on; }
     function syncXY() {
         ['x', 'y'].forEach((k) => { const el = $('#f-' + k); if (el) el.value = raw.pieces[sel][k]; });
     }
@@ -244,6 +282,7 @@
     function describe(p) {
         if (p.type === 'map') return 'Map window';
         if (p.type === 'shape') return 'Shape · ' + (p.kind || 'rect');
+        if (p.type === 'icon') return 'Icon · ' + (p.icon || 'fuel');
         if (p.type === 'text' && p.value === 'static') return 'Readout · "' + (p.text || '') + '"';
         return (TYPE_NAMES[p.type] || p.type) + ' · ' + (VALUE_NAMES[p.value] || p.value || '');
     }
@@ -262,7 +301,8 @@
             bar: { type: 'bar', value: 'fuel', x: size[0] / 2, y: size[1] / 2, w: 400, h: 16 },
             arc: { type: 'arc', value: 'fuel', x: size[0] / 2, y: size[1] / 2, radius: 200, width: 12, start: -60, sweep: 120 },
             map: { type: 'map', x: size[0] / 2, y: size[1] / 2, w: 900, h: 520 },
-            shape: { type: 'shape', kind: 'rect', x: size[0] / 2, y: size[1] / 2, w: 400, h: 200 } }[type];
+            shape: { type: 'shape', kind: 'rect', x: size[0] / 2, y: size[1] / 2, w: 400, h: 200 },
+            icon: { type: 'icon', icon: 'fuel', x: size[0] / 2, y: size[1] / 2, size: 48 } }[type];
         if (type === 'map') {
             if (raw.target === 'map') { note('A map window goes on a design for the whole cluster (Draws on)'); return; }
             const had = (raw.pieces || []).findIndex((q) => q.type === 'map');
@@ -329,7 +369,11 @@
     function fields() {
         const box = $('#fields');
         box.innerHTML = '';
-        const onSet = (key) => { changed(key === 'type' || key === 'value' || key === 'text'); if (key === 'value' || key === 'text') listPieces(); };
+        const onSet = (key) => {
+            changed(key === 'type' || key === 'value' || key === 'text');
+            if (key === 'value' || key === 'text' || key === 'icon' || key === 'kind') listPieces();
+            if (key === 'percent' || key === 'font') fields();
+        };
         if (sel < 0) {
             box.appendChild(h('h3', { text: 'Background' }));
             raw.background = raw.background || {};
@@ -341,6 +385,8 @@
         box.appendChild(h('h3', { text: (sel + 1) + '. ' + describe(p) }));
         Object.keys(spec).forEach((k) => {
             if (p.type === 'text' && k === 'text' && p.value !== 'static') return;
+            if (p.type === 'text' && k === 'of' && !p.percent) return;
+            if (p.type === 'text' && k === 'tight' && p.font === 'proportional') return;
             box.appendChild(field(p, k, spec[k], onSet));
         });
     }
@@ -375,6 +421,8 @@
             choose('unit', 'Unit', [['kmh', 'km/h'], ['mph', 'mph']], true),
             choose('speedMax', 'Speedometer to', [[260, '260 km/h'], [330, '330 km/h'], [160, '160 mph'], [200, '200 mph']], true),
             choose('tachMax', 'Rev counter to', [[6000, '6000'], [7000, '7000'], [8000, '8000'], [9000, '9000'], [10000, '10000']], true),
+            choose('maxPower', 'Most power (100 %)', [150, 200, 250, 300, 350, 400, 450, 500, 600].map((x) => [x, x + ' kW']), true),
+            choose('maxTorque', 'Most torque (100 %)', [300, 400, 500, 600, 700, 800, 1000].map((x) => [x, x + ' Nm']), true),
             choose('redline', 'Red from', [[0, 'none'], [5000, '5000'], [5500, '5500'], [6000, '6000'], [6500, '6500'], [7000, '7000'], [7200, '7200'], [7500, '7500'], [8000, '8000'], [8500, '8500'], [9000, '9000']], true),
         ].forEach((e) => box.appendChild(e));
         const map = h('input', { type: 'checkbox', id: 'sim-map', checked: sim.map });
@@ -446,6 +494,8 @@
         $('#add-arc').addEventListener('click', () => addPiece('arc'));
         $('#add-map').addEventListener('click', () => addPiece('map'));
         $('#add-shape').addEventListener('click', () => addPiece('shape'));
+        $('#add-icon').addEventListener('click', () => addPiece('icon'));
+        referenceControls();
         $('#up').addEventListener('click', () => movePiece(-1));
         $('#down').addEventListener('click', () => movePiece(1));
         $('#dup').addEventListener('click', duplicate);
@@ -470,6 +520,7 @@
         if (saved && saved.pieces) note('Your last design, kept in this browser');
     }
 
-    window.SwcDesigner = { get raw() { return raw; }, get compiled() { return compiled; }, exportText, setDesign, select: (i) => { sel = i; listPieces(); fields(); overlay(); }, sim };
+    window.SwcDesigner = { get raw() { return raw; }, get compiled() { return compiled; }, exportText, setDesign, select: (i) => { sel = i; listPieces(); fields(); overlay(); }, sim, ref,
+        placeReference };
     glyphs().then(start, (e) => { $('#glerror').textContent = 'The glyphs could not be loaded: ' + e.message; start(); });
 })();
