@@ -174,7 +174,14 @@ mgu.run({
                 if (!demo()) {
                     await reader.poll();
                     // between looks: the finder's candidates read again (live ones show themselves)
-                    if (!RAM && !finder.status().found && finder.status().count > 1) await finder.watch();
+                    if (!RAM && !finder.status().found && finder.status().count > 1) {
+                        const fs1 = await finder.watch();
+                        if (fs1.found) {                // the one live value: read it from now on
+                            setRam(fs1.found);
+                            settings.set('source', 'auto');
+                            log.info('E% found in bootmod3\'s memory at ' + hex(fs1.found.address) + ' (the one live value): reading it');
+                        }
+                    }
                     const c = sourceSet() === 'manual' ? { value: num('manualE', 10), at: Date.now() } : reader.current();
                     if (c && c.at > Date.now() - 1000) history.add(c.value, c.at);
                 }
@@ -430,7 +437,8 @@ mgu.run({
                 return render();
             };
             if (RAM) {
-                cv.text('Reading E% from ' + RAM.label + ' (' + (RAM.type || 'type not set') + ')' + (st.found && st.found.picked ? ', picked by you' : ''), 48, G.TOP + 90, 24, t.ok || t.text, { font: 'bold', literal: true });
+                const how = !st.found ? '' : st.found.picked ? ', picked by you' : st.found.auto ? ', found by itself: the one live value' : ', confirmed across fill-ups';
+                cv.text('Reading E% from ' + RAM.label + ' (' + (RAM.type || 'type not set') + ')' + how, 48, G.TOP + 90, 24, t.ok || t.text, { font: 'bold', literal: true });
                 const r = reader.results.RAM;
                 cv.text(r && r.state === 'ok' ? 'It reads ' + r.value + ' % now. Wrong? Start again, and pick another.' : 'Not read yet.', 48, G.TOP + 130, 20, t.dim);
                 G.button(cv, t, 48, G.TOP + 160, 260, 52, 'Start again', () => { finder.forget(); if (!SET_RAM) { RAM = null; SOURCES = STANDARD; reader.sources = SOURCES; reader.reprobe(); } return render(); }, { key: 'find-reset', confirm: true });
@@ -439,7 +447,7 @@ mgu.run({
             const head = st.state === 'error' ? st.why : st.count === null ? 'Set Read E% from to By hand, then to what your flex gauge shows (- then + if it already does).'
                 : 'bootmod3 build ' + st.rom + '  ·  block ' + hex(st.base) + '  ·  ' + st.count + ' places' + (typeof finder.s.e === 'number' ? ' read like E' + Math.round(finder.s.e) : ' match') + '  ·  watched while the app is open';
             cv.text(head, 48, G.TOP + 76, 20, st.state === 'error' ? t.warn : t.dim, { literal: true });
-            cv.text('Use the one whose value follows your flex gauge. A live one moves a little; settings never do. Or wait for your next fill-up.', 48, G.TOP + 104, 18, t.dim);
+            cv.text('Picked by itself when exactly one moves like a sensor (about a minute with the app open). Or Use the one that follows your gauge.', 48, G.TOP + 104, 18, t.dim);
             finder.ranked().slice(0, 5).forEach((c, i) => {
                 const y = G.TOP + 140 + i * 62;
                 cv.fillRect(48, y - 8, 1504, 1, withAlpha(t.tick, 0.3));

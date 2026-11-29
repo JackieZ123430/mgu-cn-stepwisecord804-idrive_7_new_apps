@@ -270,6 +270,27 @@ test('bm3find: watched between looks: a live value shows itself, one straying fr
     eq(g.status().state, 'found');
     eq(g.pick('9999:u8'), null, 'only a candidate');
 });
+test('bm3find: by itself: after a minute of reads, the one live value near the gauge is taken; two live: it waits', async () => {
+    let t = 0;
+    const m = fakeMemory({ e: 9.8 });
+    const f = new Bm3Finder(m.read, { fs: memFs(), file: '/a', now: () => t });
+    await f.scan(10);
+    for (let k = 0; k < 11; k++) { m.setE(k % 3 ? 9.4 : 9.8); t += 5000; await f.watch(); }
+    eq(f.status().found, null, 'not before 12 reads');
+    m.setE(9.0); t += 5000; await f.watch();
+    eq(f.status().found, { address: 0x600381A2, type: 'u8_255', auto: true });
+    // a second live place (another value wobbling near 10 at +0x2F0): no pick
+    const m2 = fakeMemory({ e: 9.8 });
+    const g = new Bm3Finder((s) => m2.read(s), { fs: memFs(), file: '/b', now: () => t });
+    await g.scan(10);
+    g.s.candidates.push('752:u8'); g.s.candidates = g.s.candidates.filter((c, i, a) => a.indexOf(c) === i);
+    let flip = 0;
+    const read2 = m2.read;
+    g.read = (s) => read2(s).then((r) => { const a = ((s.data[1] << 24) | (s.data[2] << 16) | (s.data[3] << 8) | s.data[4]) >>> 0, at = 0x600382F0 - a;
+        if (r && r[0] === 0x63 && at >= 0 && at < s.data[5]) r[1 + at] = (flip++ % 2) ? 9 : 11; return r; });
+    for (let k = 0; k < 14; k++) { m2.setE(k % 2 ? 9.4 : 9.8); t += 5000; await g.watch(); }
+    eq(g.status().found, null, 'two live: waits for a fill-up');
+});
 test('bm3find: kept by 0.8.0 without the gauge value: taken from its one value; after the drive, watched without dropping', async () => {
     let t = 0;
     const fs = memFs();

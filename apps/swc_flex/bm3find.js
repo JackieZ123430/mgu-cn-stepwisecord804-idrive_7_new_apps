@@ -19,7 +19,9 @@
  *            since) one that drifts more than DRIFT from the gauge value is dropped; one that moves (a live value:
  *            a sensor's reading wobbles, a setting never does) is marked. ranked(): live ones first, then those
  *            with a fraction (a measured value), with their value now: the driver can pick() the one that follows
- *            the flex gauge.
+ *            the flex gauge. Or, by itself: after AUTO_READS watched reads, exactly one place live (moved at least
+ *            AUTO_MOVES times, every value within DRIFT of the gauge value) is taken (found.auto): sensors wobble,
+ *            settings don't. Two or more live: it waits (a fill-up's value decides).
  *
  *   const f = new Bm3Finder(read, { file, fs, now, log }).load()
  *     read({ sid: 0x23, data }) -> Promise of the reply bytes (null: no answer, undefined: not sent)
@@ -34,6 +36,7 @@ const TOLERANCE = 1.5;                       // % between the gauge and a candid
 const TO_CONFIRM = 3;                        // % the gauge values must span before a single candidate is the place
 const WATCH_MS = 30 * 60 * 1000;             // watched this long after a look (the same drive)
 const DRIFT = 2.5;                           // % a watched candidate may stray from the gauge value
+const AUTO_READS = 12, AUTO_MOVES = 2;       // watched reads before it picks by itself, and how often the one moved
 
 const hex = (n) => '0x' + (n >>> 0).toString(16).toUpperCase();
 
@@ -71,6 +74,7 @@ class Bm3Finder {
         this.why = null;
         this.busy = false;
         this.live = {};             // candidate -> { now, min, max, moves }
+        this.reads = 0;             // watched reads since the last look
     }
 
     load() {
@@ -126,7 +130,7 @@ class Bm3Finder {
             this.s.lo = this.s.lo === null ? gaugeE : Math.min(this.s.lo, gaugeE);
             this.s.hi = this.s.hi === null ? gaugeE : Math.max(this.s.hi, gaugeE);
             this.s.scans++; this.s.at = this.now(); this.s.e = gaugeE;
-            this.live = {};
+            this.live = {}; this.reads = 0;
             this.note(bytes);
             this.sample = this.s.candidates.slice(0, 6).map((c) => {
                 const [at, type] = c.split(':'), T = TYPES[type];
@@ -175,11 +179,30 @@ class Bm3Finder {
                 return Math.abs(T.f(bytes.slice(Number(at), Number(at) + T.size)) - s.e) <= DRIFT;
             });
             this.note(bytes);
+            this.reads++;
+            this.autoPick();
             this.why = null;
             this.save();
         } catch (e) { this.why = e.message; }
         this.busy = false;
         return this.status();
+    }
+
+    /** Exactly one place live near the gauge value, after enough reads: that's it. */
+    autoPick() {
+        const s = this.s;
+        if (s.found || this.reads < AUTO_READS || typeof s.e !== 'number') return null;
+        const near = (v) => typeof v === 'number' && Math.abs(v - s.e) <= DRIFT;
+        const live = (s.candidates || []).filter((c) => { const l = this.live[c]; return l && l.moves >= AUTO_MOVES && near(l.min) && near(l.max); });
+        const places = live.map((c) => c.split(':')[0]).filter((x, i, all) => all.indexOf(x) === i);
+        if (places.length !== 1) return null;
+        // (types reading the same place read the same value there, a 1-byte one and the top of a 2-byte one whose
+        // other byte is 0: the narrowest, which reads nothing beside it)
+        const at = places[0], type = live.filter((c) => c.split(':')[0] === at).map((c) => c.split(':')[1])
+            .sort((x, y) => TYPES[x].size - TYPES[y].size)[0];
+        s.found = { address: s.base + Number(at), type, auto: true };
+        if (this.log) this.log.info('bm3find: E% taken at ' + hex(s.found.address) + ' (' + type + '): the one live value');
+        return s.found;
     }
 
     /** The candidates, likeliest first: moving (live), then with a fraction (measured), then the rest. */
@@ -214,4 +237,4 @@ class Bm3Finder {
     }
 }
 
-module.exports = { Bm3Finder, markerRom, matches, MARKER_SIZE, TOLERANCE, TO_CONFIRM, WATCH_MS, DRIFT, hex };
+module.exports = { Bm3Finder, markerRom, matches, MARKER_SIZE, TOLERANCE, TO_CONFIRM, WATCH_MS, DRIFT, AUTO_READS, AUTO_MOVES, hex };
