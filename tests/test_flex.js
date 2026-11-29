@@ -318,6 +318,13 @@ test('plan: reaches the target (60 l tank, 24 l at E49 -> E30 with E85 and E10)'
     near((24 * 49 + p.e85L * 85 + p.pumpL * 10) / 60, 30, 0.1, 'the mix');
     eq([p.e85Only, p.pumpOnly], [70.6, 25.6]);
 });
+test('plan: filling to an amount, not the full tank (4 gal of E10 in it, to 10 gal at E30)', () => {
+    const r = plan({ tank: 10, nowL: 4, nowE: 10, target: 30, e85: 85, pump: 10 });
+    eq([r.room, r.e85L, r.pumpL, r.result, r.reachable], [6, 2.7, 3.3, 30, true]);
+    const add = plan({ tank: 4 + 8, nowL: 4, nowE: 10, target: 30, e85: 85, pump: 10 });       // adding 8 gal
+    eq([add.room, add.reachable], [8, true]);
+    near(add.e85L, 3.2, 0.05);
+});
 test('plan: too much ethanol already / not enough room', () => {
     const hi = plan({ tank: 60, nowL: 40, nowE: 80, target: 30, e85: 85, pump: 10 });
     eq([hi.reachable, hi.e85L, hi.pumpL, hi.result], [false, 0, 20, 56.7]);

@@ -291,8 +291,14 @@ mgu.run({
             const pnIn = pn === PUMP_NAMES.pump ? 'pump fuel' : pn;          // within a sentence
             const nowE = r ? r.value : num('manualE', 10), target = num('target', 30);
             const e85 = num('e85Share', 85), pump = num('pumpShare', 10);
+            // how much the tank holds once filled: full, to an amount, or what's in it plus an amount (in the unit shown;
+            // not limited to the tank's size: what you choose is what's planned)
+            const mode = ['to', 'add'].indexOf(settings.get('fillMode')) >= 0 ? settings.get('fillMode') : 'full';
+            const amount = num('fillAmount', 10), nowU = toUnit(tank.l, u), sizeU = toUnit(size, u);
+            const endU = mode === 'to' ? amount : mode === 'add' ? nowU + amount : sizeU;
             // (planned in the unit shown: its rounding is the unit's)
-            const res = plan({ tank: toUnit(size, u), nowL: toUnit(tank.l, u), nowE, target, e85, pump, pumpName: pnIn });
+            const res = endU > nowU + 0.05 ? plan({ tank: endU, nowL: nowU, nowE, target, e85, pump, pumpName: pnIn })
+                : { room: 0, why: 'already ' + nowU.toFixed(u.dec) + ' ' + u.name + ' in the tank' };
             const bottom = G.pageBottom(cv);
             const step = (k, by, lo, hi, d) => () => { settings.set(k, Math.max(lo, Math.min(hi, num(k, d) + by))); return render(); };
             const row = (y, label, value, unit, sub, minus, plus, key) => {
@@ -313,7 +319,7 @@ mgu.run({
             const byHand = !r || r.manual;
             row(G.TOP + 140, 'Ethanol in it now', Math.round(nowE), '%', r && !r.manual ? (r.demo ? 'sample data' : 'measured, ' + byKey(r.source).short) : 'set by hand' + (r ? '' : ' (no reading)'),
                 byHand ? step('manualE', -1, 0, 100, 10) : null, byHand ? step('manualE', 1, 0, 100, 10) : null, 'fill-e');
-            row(G.TOP + 230, 'Target', target, '%', 'E' + target + ' = ' + target + ' % ethanol, with a full tank', step('target', -5, 0, 100, 30), step('target', 5, 0, 100, 30), 'fill-target');
+            row(G.TOP + 230, 'Target', target, '%', 'E' + target + ' = ' + target + ' % ethanol, once filled', step('target', -5, 0, 100, 30), step('target', 5, 0, 100, 30), 'fill-target');
             row(G.TOP + 320, 'E85 at the station', e85, '%', 'often 70 - 85 %, less in winter: see the pump\'s label', step('e85Share', -5, 50, 85, 85), step('e85Share', 5, 50, 85, 85), 'fill-e85');
             cv.text(pn + ': ' + pump + ' % ethanol (Settings)', 44, G.TOP + 418, 18, t.dim);
             const tankText = 'Tank ' + vol(size) + ' ' + u.name + (src === 'learned' ? ', learned from the car'
@@ -323,7 +329,17 @@ mgu.run({
                 G.button(cv, t, 620, G.TOP + 406, 128, 48, 'Relearn', () => { learner.forget(); return render(); }, { key: 'tank-forget', confirm: true });
             }
 
-            G.panel(cv, t, 784, G.TOP, 792, bottom - G.TOP - 8, 'To fill up' + (res.room > 0 ? ' (' + res.room.toFixed(u.dec) + ' ' + u.name + ')' : ''));
+            const amt = (x) => x.toFixed(u.dec) + ' ' + u.name;
+            const title = mode === 'to' ? 'Fill to ' + amt(amount) : mode === 'add' ? 'Add ' + amt(amount) : 'Fill up';
+            G.panel(cv, t, 784, G.TOP, 792, bottom - G.TOP - 8, title + (res.room > 0 && mode !== 'add' ? ' (adding ' + amt(res.room) + ')' : ''));
+            // full tank / fill to / add, and the amount: here, and in Settings
+            const MODES = ['full', 'to', 'add'], NAMES = { full: 'Full tank', to: 'Fill to', add: 'Add' };
+            G.button(cv, t, 1176, G.TOP + 6, 196, 48, NAMES[mode], () => { settings.set('fillMode', MODES[(MODES.indexOf(mode) + 1) % 3]); return render(); }, { key: 'fill-mode' });
+            if (mode !== 'full') {
+                const by = (d) => () => { settings.set('fillAmount', Math.max(1, Math.min(200, Math.round((amount + d) * 10) / 10))); return render(); };
+                G.button(cv, t, 1384, G.TOP + 6, 80, 48, '-', by(-u.step), { key: 'fill-amt-' });
+                G.button(cv, t, 1472, G.TOP + 6, 80, 48, '+', by(u.step), { key: 'fill-amt+' });
+            }
             if (res.room <= 0) { cv.text(res.why || 'the tank is full', 808, G.TOP + 120, 28, t.dim, { font: 'bold' }); return; }
             cv.text('E85', 808, G.TOP + 100, 26, t.dim, { font: 'bold', spacing: 1.5 });
             const w1 = cv.text(res.e85L.toFixed(1), 808, G.TOP + 186, 84, t.text, { font: 'num' });
@@ -333,11 +349,12 @@ mgu.run({
             cv.text(u.name, 1190 + w2, G.TOP + 186, 32, t.dim);
             cv.text('Ends at ' + res.result + ' % ethanol', 808, G.TOP + 250, 28, res.reachable ? t.text : t.warn, { font: 'bold' });
             if (!res.reachable) cv.text(res.why, 808, G.TOP + 282, 20, t.warn);
-            cv.text('Put the E85 in first: it mixes as you fill the rest.', 808, G.TOP + 320, 18, t.dim);
+            if (endU > sizeU + 0.05) cv.text('That is more than the tank\'s ' + amt(sizeU) + ': check the amount.', 808, G.TOP + 320, 18, t.warn);
+            else cv.text('Put the E85 in first: it mixes as you fill the rest.', 808, G.TOP + 320, 18, t.dim);
             cv.fillRect(808, G.TOP + 344, 744, 1, withAlpha(t.tick, 0.3));
-            cv.text('Full with E85 only', 808, G.TOP + 384, 22, t.dim, { font: 'bold' });
+            cv.text((mode === 'full' ? 'Full' : 'Filled') + ' with E85 only', 808, G.TOP + 384, 22, t.dim, { font: 'bold' });
             cv.text('E' + Math.round(res.e85Only), 1552, G.TOP + 384, 26, t.text, { align: 'right', font: 'bold' });
-            cv.text('Full with ' + pnIn + ' only', 808, G.TOP + 422, 22, t.dim, { font: 'bold' });
+            cv.text((mode === 'full' ? 'Full' : 'Filled') + ' with ' + pnIn + ' only', 808, G.TOP + 422, 22, t.dim, { font: 'bold' });
             cv.text('E' + Math.round(res.pumpOnly), 1552, G.TOP + 422, 26, t.text, { align: 'right', font: 'bold' });
         }
 

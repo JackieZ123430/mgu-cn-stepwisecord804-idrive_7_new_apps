@@ -6,10 +6,10 @@
  *
  *   plan({ tank, nowL, nowE, target, e85, pump })      volumes in any one unit (litres or gallons): the answer
  *                                                      comes in it, rounded to 0.1 of it
- *     tank    the tank's size
+ *     tank    what the tank holds once filled: its size for a full tank, or less (filling to or adding an amount)
  *     nowL    fuel in it now
  *     nowE    its ethanol share now, %
- *     target  the share wanted after filling up to full, %
+ *     target  the share wanted once filled, %
  *     e85     the ethanol share of the station's E85, % (often 70 - 85, lower in winter)
  *     pump    the ethanol share of its pump fuel, % (10 for E10, 5 for E5)
  *     pumpName what to call the pump fuel in why ('93 octane'; default 'pump fuel')

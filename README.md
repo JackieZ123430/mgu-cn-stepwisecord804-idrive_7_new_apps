@@ -37,6 +37,10 @@ kit that feeds the DME: **MHD**, **bootmod3** or any other. Four pages:
   page starts again.
 
 ![The Fill-up page in US gallons, with 93 octane](docs/emulator-swc_flex-fillup-gal.png)
+- **Fill up:** a full tank (the default), **to an amount** in the tank (for example to 10 gal), or **adding an
+  amount** (for example 8 gal). The button on the Fill-up page's right panel switches between them, − and +
+  set the amount; the same choices are in Settings (*Fill up*, *Fill amount*, in the volume unit). The planner
+  then works out the E85 and pump fuel for that amount, whatever the tank's size.
 - **History:** E% over the last 1 to 365 days (setting), lowest and highest.
 - **Source:** what the DME answered to each way of asking, with the raw bytes, and whether the DME
   lists PID 52 as supported (OBD `01 40`): that shows whether your tune switched the value on.
