@@ -57,16 +57,20 @@ exactly as BMW defines it (one byte, × 100/255), so the DME itself says 0: the 
 reading in its own memory, which BM3's app logs. That memory can't be read this way (reading only, no
 memory access).
 
-**The rev counter at key-on (bootmod3).** bootmod3's documentation lists *bootmod3 Flex Ethanol %*
-only as a RAM channel for datalogging (CustomROM), never as a standard identifier. Its flex fuel shows E%
-on the tachometer needle (50 % = 5,000 rpm). The needle is drawn from the engine speed the car sends,
-and the head unit receives that too. So the app starts with the head unit (`autostart`), watching only the
-car's engine state and engine speed, with no diagnostic requests. When the engine is **off** and the needle
-holds above 0 for 1.5 s, that speed ÷ 100 is the E%. Switch the ignition on without starting, let the
-needle settle, then start. *Auto* uses this whenever the DME answers 0 %, and keeps the last value across
-restarts. It never reads with the engine running, so a 700 rpm idle can't count as E7. This follows
-bootmod3's description and **hasn't been checked on a car yet**: the Source page shows what the rev
-counter showed.
+**The rev counter (bootmod3).** bootmod3's documentation lists *bootmod3 Flex Ethanol %* only as a RAM
+channel for datalogging (CustomROM), never as a standard identifier. While the **cruise control button is
+held**, it shows E% on the tachometer needle (50 % = 5,000 rpm). The needle is drawn from the engine speed
+the car sends, and the head unit receives that too. So the app starts with the head unit (`autostart`) and
+watches the engine state, the engine speed and the road speed, with no diagnostic requests. It takes the
+needle as E% (÷ 100) when:
+
+- **engine off:** the needle holds above 0 for 1.5 s, or
+- **engine running, standing still:** the needle jumps 150 rpm or more from the idle and then holds within
+  1 rpm for 1.5 s. A real idle always wanders a little, so an idle isn't taken for E7.
+
+Never while driving. *Auto* uses it whenever the DME answers 0 %, and keeps the last value across restarts.
+Standing still, hold cruise control until E% shows, for about 2 s; the Source page shows what the rev
+counter showed. This follows bootmod3's description and **hasn't been checked on a car yet**.
 
 When every source answers 0 %, the Ethanol page asks whether your flex gauge shows more, and offers
 **Set by hand**. **Read E% from › By hand** is the same choice in Settings. You then set E% to what

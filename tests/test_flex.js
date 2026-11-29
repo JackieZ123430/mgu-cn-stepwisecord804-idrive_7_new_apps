@@ -156,7 +156,7 @@ function memFs() {
     const files = {};
     return { files, readFileSync: (f) => { if (!(f in files)) throw new Error('ENOENT'); return files[f]; }, writeFileSync: (f, d) => { files[f] = d; } };
 }
-test('tach: engine off, the needle held at 980 rpm for 1.5 s -> E9.8 (bootmod3 at key-on)', () => {
+test('tach: engine off, the needle held at 980 rpm for 1.5 s -> E9.8', () => {
     let t = 0;
     const fs = memFs(), r = new TachReader('/d/tach.json', { fs, now: () => t });
     r.engine('MOTOR_AUS');
@@ -167,18 +167,39 @@ test('tach: engine off, the needle held at 980 rpm for 1.5 s -> E9.8 (bootmod3 a
     eq(JSON.parse(fs.files['/d/tach.json']).value, 9.8, 'kept');
     eq(new TachReader('/d/tach.json', { fs }).load().current().value, 9.8, 'after a restart');
 });
-test('tach: never with the engine running or its state unknown (a 700 rpm idle isn\'t E7)', () => {
+test('tach: engine running, standing, cruise held: the needle jumps from the idle to 980 and holds exactly -> E9.8', () => {
     let t = 0;
     const r = new TachReader('/x', { fs: memFs(), now: () => t });
-    for (; t < 5000; t += 500) r.rpm(700);
-    eq(r.current(), null, 'state unknown');
-    r.engine('MOTOR_LAEUFT');
-    for (; t < 10000; t += 500) r.rpm(700);
-    eq([r.current(), r.seen], [null, 'engine running']);
-    r.engine(2);
-    eq(r.current(), null, 'enums as numbers too');
+    r.engine('MOTOR_LAEUFT'); r.speed(0);
+    [702.25, 698.5, 701, 699.75, 703.5, 700.25].forEach((v) => { r.rpm(v); t += 250; });      // a real idle wanders
+    eq(r.current(), null, 'an idle is never E7');
+    eq(r.seen, 'engine idling');
+    r.rpm(980); t += 500; r.rpm(980); t += 500; eq(r.rpm(980), false, '1 s');
+    t += 600; eq(r.rpm(980), true);
+    eq(r.current().value, 9.8);
+    [701, 698.75, 700.5].forEach((v) => { t += 250; r.rpm(v); });                             // let go: back to idle
+    eq(r.current().value, 9.8, 'kept');
 });
-test('tach: a needle that keeps moving or drops to 0 gives nothing; engine started resets', () => {
+test('tach: never while driving, starting or with the state unknown; an idle held by chance near itself isn\'t taken', () => {
+    let t = 0;
+    const r = new TachReader('/x', { fs: memFs(), now: () => t });
+    for (; t < 5000; t += 500) r.rpm(980);
+    eq([r.current(), r.seen], [null, 'engine state unknown']);
+    r.engine(2); r.speed(50);
+    for (; t < 10000; t += 500) r.rpm(2000);
+    eq([r.current(), r.seen], [null, 'driving']);
+    r.speed(null);
+    for (; t < 13000; t += 500) r.rpm(2000);
+    eq(r.current(), null, 'speed unknown: as driving');
+    r.speed(0);
+    r.rpm(700); t += 300; r.rpm(760);                                                          // a 60 rpm step: not a jump
+    for (let k = 0; k < 6; k++) { t += 500; r.rpm(760); }
+    eq(r.current(), null, 'a small step held exactly is still the engine');
+    r.engine('MOTOR_STARTET');
+    for (let k = 0; k < 6; k++) { t += 500; r.rpm(3000); }
+    eq(r.current(), null, 'starting');
+});
+test('tach: engine off, a needle that keeps moving or rests at 0 gives nothing', () => {
     let t = 0;
     const r = new TachReader('/x', { fs: memFs(), now: () => t });
     r.engine(0);
@@ -186,8 +207,6 @@ test('tach: a needle that keeps moving or drops to 0 gives nothing; engine start
     eq(r.current(), null, 'a sweep');
     r.rpm(0); t += 2000; r.rpm(0);
     eq([r.current(), r.seen], [null, 'engine off, needle at rest']);
-    r.rpm(3000); t += 1000; r.engine('MOTOR_STARTET'); t += 1000;
-    eq(r.rpm(3000), false, 'starting: not engine off');
 });
 test('plan: reaches the target (60 l tank, 24 l at E49 -> E30 with E85 and E10)', () => {
     const p = plan({ tank: 60, nowL: 24, nowE: 49, target: 30, e85: 85, pump: 10 });

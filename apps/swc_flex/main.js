@@ -23,9 +23,9 @@
  * Demo: without a diagnostic link (the emulator) it shows sample data, marked DEMO (setting "demo").
  *
  * The rev counter (tach.js): bootmod3 keeps E% in its own memory, where no standard request reaches, but shows it
- * on the tachometer needle at key-on (50 % = 5,000 rpm), drawn from the engine speed the car sends. The app starts
- * with the head unit (app.json autostart: background() below, only watching two of the car's signals, no
- * diagnostic requests) so it is there at key-on: with the engine off and the needle held above 0, that's E%.
+ * on the tachometer needle while the cruise control button is held (50 % = 5,000 rpm), drawn from the engine speed
+ * the car sends. The app starts with the head unit (app.json autostart: background() below, only watching three of
+ * the car's signals, no diagnostic requests), so it sees that whenever it happens.
  */
 const path = require('path');
 const mgu = require('./kit/mgu');
@@ -58,13 +58,16 @@ function ago(ms) {
 /** The rev counter, watched from the head unit's start: the engine's state and the speed it shows. */
 function startTach(bg) {
     const tach = new TachReader(path.join(bg.dataDir, 'tach.json'), { log: bg.log }).load();
+    bg.signals.watch('de.bmw.infotainment.vehicle.Vehicle2', '1', {
+        statusCarSpeed2: (v) => { const k = v && Number(v.speedVehicleCentreOfGravity); tach.speed(isNum(k) ? k / 64 : null); },
+    }, bg.log, { pollMs: 1000 }).then((s) => bg.log.info('road speed ' + (s.error ? 'not available: ' + s.error : 'watched')));
     bg.signals.watch('de.bmw.infotainment.vehicle.CDS', '1', {
         statusEngineStatus: (v) => tach.engine(v && v.statusEngineRunDrive),
         statusEngineSpeed2: (v) => {
             const r = v && Number(v.actualValueRPMEngineCrankshaft);
             if (isNum(r) && r < 65535) tach.rpm(r * 0.25);
         },
-    }, bg.log, { pollMs: 1000 }).then((s) => bg.log.info('rev counter ' + (s.error ? 'not available: ' + s.error : 'watched')));
+    }, bg.log, { pollMs: 500 }).then((s) => bg.log.info('rev counter ' + (s.error ? 'not available: ' + s.error : 'watched')));
     return tach;
 }
 
@@ -190,7 +193,7 @@ mgu.run({
             if (src === 'auto' && fromTach && !(d && d.value > 0)) return fromTach;
             return d;
         }
-        const shortOf = (r) => (r.tach ? 'the rev counter at key-on' : r.manual ? 'by hand' : byKey(r.source).short);
+        const shortOf = (r) => (r.tach ? 'the rev counter (cruise held)' : r.manual ? 'by hand' : byKey(r.source).short);
         const fromText = (r) => (r.demo ? 'sample data (no diagnostic link)' : r.manual ? 'set by hand' : 'from ' + shortOf(r));
         /** Every source that answered says 0 %: with a sensor fitted, the tune keeps its reading to itself (bootmod3
          * does; the DME's own identifiers then stay at 0). */
@@ -222,7 +225,7 @@ mgu.run({
                     cv.text('Set it to what your flex gauge shows', 404, 444, 20, t.dim, { align: 'center' });
                 } else if (zeroOnly() && !r.demo && !r.tach) {
                     cv.text('The DME answers 0 %. Does your flex gauge show more?', 404, 414, 21, t.warn, { align: 'center', font: 'bold' });
-                    cv.text('bootmod3: switch the ignition on without starting; E% shown on the rev counter is read.', 404, 442, 18, t.dim, { align: 'center' });
+                    cv.text('bootmod3: standing still, hold cruise control until E% shows on the rev counter.', 404, 442, 18, t.dim, { align: 'center' });
                     G.button(cv, t, 254, 462, 300, 56, 'Set by hand', setManual, { key: 'to-manual' });
                 }
             } else {
@@ -350,7 +353,7 @@ mgu.run({
             cv.text(linkText, 48, G.TOP + 76, 22, link.available ? t.text : t.warn, { font: 'bold', literal: true });
             const using = reader.using ? byKey(reader.using).label : 'none yet';
             const setting = settings.get('source') || 'auto', r = reading();
-            const setText = setting === 'auto' ? 'Auto' : setting === 'manual' ? 'By hand (' + Math.round(num('manualE', 10)) + ' %)' : setting === 'tach' ? 'Rev counter at key-on' : byKey(setting).label;
+            const setText = setting === 'auto' ? 'Auto' : setting === 'manual' ? 'By hand (' + Math.round(num('manualE', 10)) + ' %)' : setting === 'tach' ? 'Rev counter' : byKey(setting).label;
             cv.text('Using: ' + (r && !r.demo ? shortOf(r) : using) + '  ·  setting: ' + setText, 48, G.TOP + 108, 20, t.dim);
             G.button(cv, t, 1300, G.TOP + 52, 252, 56, 'Check again', () => { reader.reprobe(); link.wake(DME); if (timer) clearTimeout(timer); timer = setTimeout(tick, 0); return render(); }, { key: 'probe' });
 
@@ -381,10 +384,10 @@ mgu.run({
             {
                 const y = G.TOP + 140 + SOURCES.length * 96 + 6, tr = tach.current();
                 cv.fillRect(48, y - 18, 1504, 1, withAlpha(t.tick, 0.3));
-                cv.text('Rev counter at key-on (bootmod3)', 48, y + 14, 26, t.text, { font: 'bold' });
-                cv.text('engine off, needle held above 0: E% = rpm / 100  ·  now: ' + tach.seen, 48, y + 46, 18, t.dim, { literal: true });
+                cv.text('Rev counter (bootmod3: cruise control held)', 48, y + 14, 26, t.text, { font: 'bold' });
+                cv.text('standing still, the needle jumps and holds: E% = rpm / 100  ·  now: ' + tach.seen, 48, y + 46, 18, t.dim, { literal: true });
                 cv.text(tr ? 'showed ' + tr.value + ' %' : 'not seen yet', 1552, y + 14, 26, tr ? t.ok || t.text : t.dim, { align: 'right', font: 'bold' });
-                cv.text(tr ? ago(Date.now() - tr.at) : 'switch the ignition on without starting the engine', 1552, y + 46, 18, t.dim, { align: 'right' });
+                cv.text(tr ? ago(Date.now() - tr.at) : 'standing still, hold cruise control until E% shows', 1552, y + 46, 18, t.dim, { align: 'right' });
             }
             cv.text('Reading only, nothing is written. Ignition on: the DME doesn\'t answer while the car sleeps. Close the app while flashing the DME.', 48, p.y + p.h - 20, 18, t.dim);
         }

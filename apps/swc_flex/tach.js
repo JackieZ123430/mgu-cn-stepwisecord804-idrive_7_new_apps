@@ -1,26 +1,36 @@
 'use strict';
 // SPDX-License-Identifier: GPL-3.0-or-later
 /**
- * tach.js - E% from the rev counter: bootmod3's flex fuel tune can show the ethanol content on the tachometer
- * needle (50 % = 5,000 rpm). It keeps the reading in its own memory (no standard identifier has it), but the
- * needle is drawn from the engine speed the car sends, which the head unit receives too. So while the engine is
- * off and the "engine speed" stands still above 0, that value / 100 is the E%.
+ * tach.js - E% from the rev counter: bootmod3's flex fuel tune shows the ethanol content on the tachometer needle
+ * (50 % = 5,000 rpm) while the cruise control button is held. It keeps the reading in its own memory (its docs
+ * list "bootmod3 Flex Ethanol %" only as a RAM logging channel; no standard identifier has it), but the needle is
+ * drawn from the engine speed the car sends, which the head unit receives too: that value / 100 is the E%.
  *
  *   const t = new TachReader(file, { now, fs, log }).load()
  *   t.engine(state)     the car's engine state (CDS statusEngineStatus.statusEngineRunDrive): 'MOTOR_AUS' / 0
  *                       off, 'MOTOR_STARTET' / 1 starting, 'MOTOR_LAEUFT' / 2 running
- *   t.rpm(rpm)          the engine speed the car sends (rpm, already scaled)
+ *   t.speed(kmh)        the car's speed (km/h)
+ *   t.rpm(rpm)          the engine speed the car sends (rpm, already scaled); true when it took a reading
  *   t.current()         { value, at } of the last E% seen on the needle (kept in the file across restarts), or null
- *   t.seen              what it saw last: 'engine running', 'needle at rest', 'reading', ... (the Source page)
+ *   t.seen              what it saw last (the Source page)
  *
- * Only with the engine known to be off: a real idle (700 rpm) is never taken for E7. The needle must hold within
- * HOLD_BAND rpm for HOLD_MS. Not confirmed on a car yet: this follows how bootmod3 describes its display.
+ * When is the needle the E%, not the engine?
+ *   engine off:                 the needle held above 0 (within OFF_BAND rpm) for HOLD_MS
+ *   engine running, standing:   the needle jumped JUMP rpm or more away from where it was (the idle) and holds
+ *                               EXACTLY (within EXACT rpm, the signal's steps are 0.25 rpm) for HOLD_MS: a value
+ *                               put there, as a real idle always wanders a little
+ *   moving, starting, unknown:  never
+ * Not confirmed on a car yet: this follows how bootmod3 describes its display.
  */
 const HOLD_MS = 1500;
-const HOLD_BAND = 60;           // rpm (0.6 % ethanol)
+const OFF_BAND = 60;            // rpm (0.6 % ethanol)
+const EXACT = 1;                // rpm
+const JUMP = 150;               // rpm
 const MIN_RPM = 100, MAX_RPM = 10000;
+const STILL_KMH = 2;
 
 const OFF = { MOTOR_AUS: true, 0: true, '0': true };
+const RUNNING = { MOTOR_LAEUFT: true, 2: true, '2': true };
 
 class TachReader {
     constructor(file, opts) {
@@ -29,10 +39,12 @@ class TachReader {
         this.fs = o.fs || require('fs');
         this.log = o.log;
         this.now = o.now || Date.now;
-        this.state = null;          // true: engine off
-        this.since = 0;             // when the needle started holding near ref
-        this.ref = null;
+        this.state = null;          // 'off' | 'running' | 'other' | null (unknown)
+        this.kmh = null;
+        this.ref = null;            // where the needle holds now, since when, the samples
+        this.since = 0;
         this.sum = 0; this.n = 0;
+        this.before = null;         // where it held before (the idle, with the engine running)
         this.last = null;
         this.seen = 'not seen yet';
     }
@@ -49,26 +61,37 @@ class TachReader {
         try { this.fs.writeFileSync(this.file, JSON.stringify(this.last)); } catch (e) { if (this.log) this.log.warn('tach: ' + e.message); }
     }
 
+    reset() { this.ref = null; this.before = null; this.n = 0; this.sum = 0; }
+
     engine(state) {
-        const off = state === undefined || state === null ? null : !!OFF[state];
-        if (off !== this.state) { this.ref = null; this.n = 0; }
-        this.state = off;
-        if (off === false) this.seen = 'engine running';
+        const s = state === undefined || state === null ? null : OFF[state] ? 'off' : RUNNING[state] ? 'running' : 'other';
+        if (s !== this.state) this.reset();
+        this.state = s;
     }
+
+    speed(kmh) { this.kmh = typeof kmh === 'number' && isFinite(kmh) ? kmh : null; }
 
     rpm(rpm) {
         const now = this.now();
-        if (this.state !== true) { if (this.state === null) this.seen = 'engine state unknown'; return false; }
+        const running = this.state === 'running';
+        if (this.state !== 'off' && !running) { this.seen = this.state === null ? 'engine state unknown' : 'engine starting'; this.reset(); return false; }
+        if (running && !(this.kmh !== null && this.kmh < STILL_KMH)) { this.seen = 'driving'; this.reset(); return false; }
         if (typeof rpm !== 'number' || !isFinite(rpm) || rpm < MIN_RPM || rpm > MAX_RPM) {
-            this.ref = null; this.n = 0;
-            this.seen = 'engine off, needle at rest';
+            this.reset();
+            this.seen = running ? 'engine running' : 'engine off, needle at rest';
             return false;
         }
-        if (this.ref === null || Math.abs(rpm - this.ref) > HOLD_BAND) {
+        const band = running ? EXACT : OFF_BAND;
+        if (this.ref === null || Math.abs(rpm - this.ref) > band) {
+            if (this.ref !== null) this.before = this.ref;
             this.ref = rpm; this.since = now; this.sum = 0; this.n = 0;
         }
         this.sum += rpm; this.n++;
-        if (now - this.since < HOLD_MS) { this.seen = 'engine off, needle moving'; return false; }
+        if (running) {
+            // a value put on the needle: jumped from the idle, then held exactly
+            if (this.before === null || Math.abs(this.ref - this.before) < JUMP) { this.seen = 'engine idling'; return false; }
+            if (this.n < 3 || now - this.since < HOLD_MS) { this.seen = 'needle jumped, holding?'; return false; }
+        } else if (now - this.since < HOLD_MS) { this.seen = 'engine off, needle moving'; return false; }
         const value = Math.round(this.sum / this.n / 10) / 10;           // rpm / 100, to 0.1 %
         const changed = !this.last || Math.abs(this.last.value - value) >= 0.1 || now - this.last.at > 60000;
         this.last = { value, at: now };
@@ -80,4 +103,4 @@ class TachReader {
     current() { return this.last; }
 }
 
-module.exports = { TachReader, HOLD_MS, HOLD_BAND };
+module.exports = { TachReader, HOLD_MS, OFF_BAND, EXACT, JUMP };
