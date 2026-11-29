@@ -84,6 +84,24 @@ test('reader: only 0 % anywhere is still shown (it may be true)', async () => {
     eq(r.current().value, 0);
     eq(r.results['550D'].state, 'refused');
 });
+test('reader: a source that missed the first probe (0 % from the other) is found within 30 s', async () => {
+    let t = 0;
+    // 550D: no answer at first (the DME just woken), then E9.8; OBD 52: 0 % (the tune doesn't fill it)
+    const dme = fakeDme({ '550D': (n) => (n <= 2 ? null : ok550(25)), OBD52: okObd(0) });
+    const r = new EthanolReader(dme.read, { prefer: () => 'auto', now: () => t });
+    eq(await r.poll(), 'OBD52');
+    eq(dme.asked['550D'], 2, 'no answer: asked once more in the same probe');
+    eq(r.current().value, 0);
+    t = 10000; await r.poll();
+    eq(dme.asked['550D'], 2, 'not before 30 s');
+    t = 31000;
+    eq(await r.poll(), '550D', 'probed again while it reads 0 %');
+    near(r.current().value, 9.8, 0.05);
+    const obd = dme.asked.OBD52;
+    t = 120000; await r.poll(); t = 200000; await r.poll();
+    eq(dme.asked.OBD52, obd, 'a reading above 0: no more probes, only 550D read');
+    eq(dme.asked['550D'], 5);
+});
 test('reader: nothing answers -> no source, no reading, results say why', async () => {
     const r = new EthanolReader(fakeDme({ '550D': [0x7F, 0x22, 0x31], OBD52: new Error('link down') }).read, { prefer: () => 'auto' });
     eq(await r.poll(), null);

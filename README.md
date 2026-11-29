@@ -50,7 +50,8 @@ to read E% (MHD's known requests are controls: `2F 01` map, `2F 02` flap, `2F 03
 | BMW identifier `550D` ("Prozent Alkohol im Kraftstoff") | `22 55 0D` | `62 55 0D xx`: xx × 100 / 255 % |
 | OBD-II PID `52` (ethanol fuel %) | `01 52` | `41 52 xx`: xx × 100 / 255 % |
 
-Which of them a tune fills isn't documented. *Auto* uses the first source that answers above 0 %.
+Which of them a tune fills isn't documented. *Auto* uses the first source that answers above 0 %; a source that doesn't answer is asked again
+at once, and while the reading is 0 % every source is checked again every 30 s.
 **On a bootmod3 car both answered 0 %** while the flex gauge showed E9-10. The app decodes `550D`
 exactly as BMW defines it (one byte, × 100/255), so the DME itself says 0: the tune keeps the sensor's
 reading in its own memory, which BM3's app logs. That memory can't be read this way (reading only, no

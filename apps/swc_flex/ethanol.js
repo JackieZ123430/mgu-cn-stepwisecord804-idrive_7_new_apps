@@ -22,7 +22,8 @@
  *     read(source) -> Promise of the reply bytes (null: no answer; undefined: not sent)
  *     opts.prefer() -> 'auto' | '550D' | 'OBD52';  opts.now() -> ms
  *     await reader.poll()   probes every source when it has none (or the one it used failed 3 times in a row),
- *                           else reads the one it uses
+ *                           else reads the one it uses; in Auto, while the reading is 0 %, probes again every
+ *                           ZERO_REPROBE_MS (a source that missed the probe, the DME just woken, is found then)
  *     reader.current()      { value, source, at } of the last good reading, or null
  *     reader.results        { key: { state, value, raw, at, nrc } } of each source's last try
  */
@@ -34,6 +35,7 @@ const SOURCES = [
     { key: 'OBD52', label: 'OBD-II PID 52', short: 'OBD 52', sid: 0x01, data: [0x52] },
 ];
 const FAILS_BEFORE_PROBE = 3;
+const ZERO_REPROBE_MS = 30 * 1000;
 const SUPPORT = { key: 'OBD40', label: 'OBD-II PIDs supported (41-60)', short: 'OBD 40', sid: 0x01, data: [0x40] };
 
 const hexOf = (bytes) => Array.prototype.map.call(bytes || [], (b) => (b < 16 ? '0' : '') + b.toString(16).toUpperCase()).join(' ');
@@ -72,6 +74,7 @@ class EthanolReader {
         this.last = null;           // { value, source, at }
         this.probes = 0;
         this.support = null;        // decodeSupport() of the last probe, with at
+        this.probedAt = 0;
     }
 
     async tryOne(source) {
@@ -96,7 +99,11 @@ class EthanolReader {
 
     async probe() {
         this.probes++;
-        for (const s of SOURCES) await this.tryOne(s);
+        this.probedAt = this.now();
+        for (const s of SOURCES) {
+            const r = await this.tryOne(s);
+            if (r && r.state === 'none') await this.tryOne(s);      // no answer: once more (a DME just woken is slow)
+        }
         let sup;
         try { sup = await this.read(SUPPORT); } catch (e) { sup = null; }
         if (sup !== undefined) this.support = Object.assign(decodeSupport(sup), { at: this.now() });
@@ -109,6 +116,7 @@ class EthanolReader {
     async poll() {
         const pref = this.opts.prefer ? this.opts.prefer() : 'auto';
         if (!this.using || this.fails >= FAILS_BEFORE_PROBE || (pref !== 'auto' && pref !== this.using)) return this.probe();
+        if (pref === 'auto' && this.last && this.last.value === 0 && this.now() - this.probedAt >= ZERO_REPROBE_MS) return this.probe();
         const r = await this.tryOne(byKey(this.using));
         if (r) { this.fails = r.state === 'ok' ? 0 : this.fails + 1; this.keep(this.using); }
         return this.using;
@@ -126,4 +134,4 @@ class EthanolReader {
     current() { return this.last; }
 }
 
-module.exports = { SOURCES, SUPPORT, DME, SCALE, decode, decodeSupport, EthanolReader, hexOf, byKey };
+module.exports = { SOURCES, SUPPORT, DME, SCALE, ZERO_REPROBE_MS, decode, decodeSupport, EthanolReader, hexOf, byKey };
