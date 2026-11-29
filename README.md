@@ -6,7 +6,7 @@ Apps for the BMW iDrive 7 head unit (MGU), meant to be installed through the
 | App | Id | Status |
 |---|---|---|
 | [Flex Fuel](#flex-fuel) | `swc_flex` | ethanol content (E%) from a flex fuel kit, fill-up planner, history. Runs in the emulator; **not run on a car yet** |
-| [Cluster](#cluster) | `swc_cluster` | your own gauges on the instrument cluster, in designs you make with the [Cluster designer](#designs) (Sport, Cockpit, Classic, Track built in), with the phone's map from Maps on cluster in a map window; needles animated by the cluster and pointed ahead to keep up with the factory ones. Previewed on a computer; **not run on a car yet** |
+| [Cluster](#cluster) | `swc_cluster` | your own gauges on the instrument cluster, in designs you make with the [Cluster designer](#designs) (Sport 3D, Sport, Cockpit, Classic, Track built in), with the phone's map from Maps on cluster in a map window; needles animated by the cluster and pointed ahead to keep up with the factory ones. Previewed on a computer; **not run on a car yet** |
 
 The app kit in `kit/` and the install scripts in `deploy/` are copied from
 [cauliflowermossgrape/idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps);
@@ -64,6 +64,32 @@ app is open.
 ---
 
 ## Cluster
+
+![The Sport 3D design: polished bezels and rings, panels turned towards the driver, a car model, a ledge along the bottom](docs/cluster-sport-3d.png)
+
+**Sport 3D** draws the Sport layout as a real 3D scene, and is the closest to the reference photo:
+
+- **One 3D layer.** It is a single cluster-render 3D model layer (PROTOCOL.md "Mesh geometry") of about 37 parts,
+  over a background layer. It uses 2 of the 64 layers an app may have.
+- **What's 3D:**
+  - polished bezels and rims;
+  - a dished rev counter face with raised ticks, which turn red in the red zone;
+  - a domed speed disc;
+  - gauges with rings that fill;
+  - the side panels, raised and turned towards the driver;
+  - a car model, the app's own plain one;
+  - a ledge along the bottom.
+- **Lighting:** a key light, a fill light and studio reflections, worked out in the shader. This needs no
+  reflection-map support from the renderer.
+- **Text:** every text and icon is drawn in the scene from a distance-field atlas (`glyphs-sdf.wad`). It stays
+  sharp at any size and tilts with its panel. Readouts change by uniforms (no new geometry), as in the flat
+  designs.
+- **Needle:** one part the renderer turns about z, as the flat needles are turned.
+- **Cost:** about 33,000 triangle indices in all, against cluster-render's 393,216 for one layer. It is built in
+  a fraction of a second, and about 480 KB of geometry is sent once.
+- **Not tested on a car yet.** The preview draws it as cluster-render describes 3D models: a pose is T · R · S,
+  and parts draw in the order they are made. On the car, colours, edge smoothing and how fast it draws may
+  differ.
 
 ![The Sport design: a large rev counter with the speed and gear inside it, engine power and torque on the left, temperatures on the right](docs/cluster-sport.png)
 
@@ -164,6 +190,8 @@ the app's own theme code and shaders, so what it shows is what the cluster draws
   outside temperature, time and mileage along the bottom; the phone's map between the dials, or large behind
   smaller dials. They are drawn by this app's own shaders and font: no carmaker's name, logo, typeface or
   artwork.
+- **Sport 3D** is built into the app (`apps/swc_cluster/scene3d.js`, `m3d.js`, `shaders3d.js`). The designer
+  shows and edits its flat version. A design saved from the designer is flat.
 - **Sport** follows the layout of a virtual cockpit's sport view: one large rev counter in the middle (1 at the
   left, numerals in the ring, a red block behind the last ones, a red needle from the inner disc to the rim) with
   the speed and gear in the disc; an *Engine data* panel with power and torque ring gauges on the left; a

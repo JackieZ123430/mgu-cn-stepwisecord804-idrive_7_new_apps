@@ -252,7 +252,7 @@ void main() {
 
     /* A line of up to 12 glyphs, one fixed cell each: u_text holds their codes, 4 to a vec4; u_cells how many cells
      * the layer is wide; u_crop how much of each atlas cell's width a cell shows. */
-    const TEXT = HEAD + GLYPH + `
+    const TEXT_BODY = `
 uniform vec4 u_text[3];
 uniform float u_cells;
 uniform float u_crop;
@@ -293,6 +293,7 @@ void main() {
     ink *= u_color.a;
     gl_FragColor = vec4(u_color.rgb * ink, ink);
 }`;
+    const TEXT = HEAD + GLYPH + TEXT_BODY;
 
     /* A bar: its track, filled to u_level (0..1). u_bar: (vertical: 1 fills from the bottom up, segments: 0 = one bar
      * with rounded ends, gap px between segments). */
@@ -368,5 +369,5 @@ void main() {
     gl_FragColor = c;
 }`;
 
-    return { BACKGROUND, MAPWIN, ARC, DIAL, NEEDLE, CAP, TEXT, BAR, SHAPE, DEMO_MAP };
+    return { BACKGROUND, MAPWIN, ARC, DIAL, NEEDLE, CAP, TEXT, BAR, SHAPE, DEMO_MAP, HEAD, TEXT_BODY };
 }));

@@ -401,6 +401,8 @@
         $('#name').value = raw.name || '';
         $('#target').value = raw.target === 'map' ? 'map' : 'panel';
         $('#stage').className = 'stage ' + (raw.target === 'map' ? 'map' : 'panel');
+        const s3 = $('#scene3d');
+        if (s3) s3.hidden = !raw.scene;
     }
     function simControls() {
         const box = $('#sim');

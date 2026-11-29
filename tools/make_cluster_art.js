@@ -7,6 +7,11 @@
  *
  *   node tools/make_cluster_art.js          (needs Playwright with Chromium, and the DejaVu Sans Bold font)
  *
+ * Two atlases on one grid (layout.ATLAS), the same glyphs, icons and advances:
+ *   glyphs.wad      coverage, for the flat designs' shaders (shaders.js)
+ *   glyphs-sdf.wad  a signed distance field (0.5 on the edge, SDF_SPREAD px each side), for the 3D designs
+ *                   (scene3d.js): sharp at any size, bolder or lighter by where the edge is cut
+ *
  * A .wad here: "SWCA", u16 w, u16 h, u8 channels (1 or 4), 3 bytes 0, then the pixels gzipped (row by row,
  * top first). apps/swc_cluster/art.js reads it. The font, DejaVu Sans (Bitstream Vera licence: its glyphs may be
  * drawn into pictures and passed on), is named in apps/swc_cluster/NOTICE.
@@ -22,16 +27,19 @@ const FONT = '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf';
 // after the letters; the last row: each glyph's advance
 const { CHARS, ATLAS, ICONS } = require('../apps/swc_cluster/layout');
 const CELL_W = ATLAS.cellW, CELL_H = ATLAS.cellH, COLS = ATLAS.cols;      // 32 x 64 = 2048: the renderer's widest
+const SDF_SPREAD = require('../apps/swc_cluster/layout').SDF_SPREAD;        // atlas px each side of the edge
+const SDF_SCALE = 4;                                                       // drawn 4 x larger, then measured
 
 /* Runs in the page: the glyph atlas, white on black, each glyph centred in its cell, cols cells to a row; icons (the
  * app's own simple drawings) centred in theirs, 60 px high; the last row's first pixels: each glyph's advance (255 =
  * a cell's width). Returns coverage (r8). */
 function drawGlyphs(arg) {
-    const chars = Array.from(arg.chars), cw = arg.cw, ch = arg.ch, cols = arg.cols, icons = arg.icons;
+    const chars = Array.from(arg.chars), cw = arg.cw, ch = arg.ch, cols = arg.cols, icons = arg.icons, K = arg.scale || 1;
     const c = document.createElement('canvas');
-    c.width = cw * cols; c.height = ch * arg.rows;
+    c.width = cw * cols * K; c.height = ch * arg.rows * K;
     const g = c.getContext('2d');
     g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height);
+    g.scale(K, K);                      // the SDF's: everything drawn K x larger, in the same coordinates
     g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
     g.font = 'bold ' + Math.round(ch * 0.74) + 'px ArtFont';
     // the icons, in a box -1..1 (30 px a unit): strokes and fills in white
@@ -96,13 +104,49 @@ function drawGlyphs(arg) {
         }
         g.restore();
     });
+    const W = cw * cols, H = ch * arg.rows, out = new Array(W * H).fill(0);
+    if (K === 1) {
+        const d = g.getImageData(0, 0, W, H).data;
+        for (let i = 0; i < W * H; i++) out[i] = d[i * 4];
+    } else {
+        // a signed distance field, cell by cell: each glyph lies inside its own cell
+        const CW = cw * K, CH = ch * K, INF = 1e20;
+        const edt1 = (f, n) => {            // squared distance transform of a line (Felzenszwalb & Huttenlocher)
+            const d = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
+            let k = 0; v[0] = 0; z[0] = -INF; z[1] = INF;
+            for (let q = 1; q < n; q++) {
+                let s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+                while (s <= z[k]) { k--; s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]); }
+                k++; v[k] = q; z[k] = s; z[k + 1] = INF;
+            }
+            k = 0;
+            for (let q = 0; q < n; q++) { while (z[k + 1] < q) k++; d[q] = (q - v[k]) * (q - v[k]) + f[v[k]]; }
+            return d;
+        };
+        const edt = (grid) => {             // grid: 0 at the feature, INF elsewhere -> squared distances
+            const col = new Float64Array(CH), row = new Float64Array(CW);
+            for (let x = 0; x < CW; x++) { for (let y = 0; y < CH; y++) col[y] = grid[y * CW + x]; const r = edt1(col, CH); for (let y = 0; y < CH; y++) grid[y * CW + x] = r[y]; }
+            for (let y = 0; y < CH; y++) { for (let x = 0; x < CW; x++) row[x] = grid[y * CW + x]; const r = edt1(row, CW); for (let x = 0; x < CW; x++) grid[y * CW + x] = r[x]; }
+            return grid;
+        };
+        chars.forEach((s, i) => {
+            const x0 = (i % cols) * CW, y0 = Math.floor(i / cols) * CH;
+            const d = g.getImageData(x0, y0, CW, CH).data;
+            const inside = new Float64Array(CW * CH), outside = new Float64Array(CW * CH);
+            for (let j = 0; j < CW * CH; j++) { const on = d[j * 4] > 127; outside[j] = on ? 0 : INF; inside[j] = on ? INF : 0; }
+            edt(outside); edt(inside);
+            for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+                // the atlas pixel's centre in the large drawing
+                const X = Math.min(CW - 1, Math.round((x + 0.5) * K - 0.5)), Y = Math.min(CH - 1, Math.round((y + 0.5) * K - 0.5)), j = Y * CW + X;
+                const dist = (Math.sqrt(outside[j]) - Math.sqrt(inside[j])) / K;       // atlas px, + outside the glyph
+                out[(Math.floor(i / cols) * ch + y) * W + (i % cols) * cw + x] = Math.max(0, Math.min(255, Math.round((0.5 - dist / (2 * arg.spread)) * 255)));
+            }
+        });
+    }
     // the advances: one pixel each, at the start of the last row
-    adv.forEach((a, i) => { const v = Math.round(Math.min(1, a) * 255); g.fillStyle = 'rgb(' + v + ',' + v + ',' + v + ')'; g.fillRect(i, ch * (arg.rows - 1), 1, 1); });
-    const d = g.getImageData(0, 0, c.width, c.height).data, out = [];
-    for (let i = 0; i < d.length; i += 4) out.push(d[i]);
-    return { w: c.width, h: c.height, px: out };
+    adv.forEach((a, i) => { out[ch * (arg.rows - 1) * W + i] = Math.round(Math.min(1, a) * 255); });
+    return { w: W, h: H, px: out };
 }
-
 function wad(w, h, channels, px) {
     const head = Buffer.alloc(12);
     head.write('SWCA', 0, 'latin1');
@@ -116,8 +160,12 @@ function wad(w, h, channels, px) {
     const p = await b.newPage();
     await p.setContent('<style>@font-face { font-family: ArtFont; src: url(data:font/ttf;base64,' + font + '); }</style><p style="font-family:ArtFont">0</p>');
     await p.evaluate(() => document.fonts.ready);
-    const gl = await p.evaluate(drawGlyphs, { chars: CHARS, cw: CELL_W, ch: CELL_H, cols: COLS, rows: ATLAS.rows, icons: ICONS });
+    const arg = { chars: CHARS, cw: CELL_W, ch: CELL_H, cols: COLS, rows: ATLAS.rows, icons: ICONS };
+    const gl = await p.evaluate(drawGlyphs, arg);
     fs.writeFileSync(path.join(OUT, 'glyphs.wad'), wad(gl.w, gl.h, 1, gl.px));
     console.log('glyphs.wad', gl.w + 'x' + gl.h, fs.statSync(path.join(OUT, 'glyphs.wad')).size, 'bytes');
+    const sd = await p.evaluate(drawGlyphs, Object.assign({ scale: SDF_SCALE, spread: SDF_SPREAD }, arg));
+    fs.writeFileSync(path.join(OUT, 'glyphs-sdf.wad'), wad(sd.w, sd.h, 1, sd.px));
+    console.log('glyphs-sdf.wad', sd.w + 'x' + sd.h, fs.statSync(path.join(OUT, 'glyphs-sdf.wad')).size, 'bytes');
     await b.close();
 })().catch((e) => { console.error(e); process.exit(1); });

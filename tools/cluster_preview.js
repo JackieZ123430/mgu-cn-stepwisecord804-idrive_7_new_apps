@@ -11,12 +11,17 @@
  *
  * Not the car: the cluster's renderer (RAMSES) samples and blends much the same, but its colours, gamma and
  * anti-aliasing may differ. The needles are drawn where their animations end.
+ *
+ * Mesh layers (3D designs, scene3d.js) are drawn as cluster-render does (PROTOCOL.md "Mesh geometry", "Shaders"): in
+ * their rect, depth cleared first, a perspective camera (fov, near, far, cx..cz) looking down -z, each part in the
+ * order made with its pose (T * R * S) and u_mvp, u_mv, u_m, u_v, u_p and u_normal filled in.
  */
 const fs = require('fs');
 const path = require('path');
 const EventEmitter = require('events');
 const { chromium } = require('playwright');
 const { Driver } = require('../apps/swc_cluster/driver');
+const M3D = require('../apps/swc_cluster/m3d');
 
 const args = process.argv.slice(2);
 const out = args[0] || 'cluster.png', mode = args[1] || 'full';
@@ -34,12 +39,17 @@ function recorder() {
     const cr = new EventEmitter();
     cr.items = new Map();
     let next = 1;
-    const add = (kind, o) => { const ref = next++; cr.items.set(ref, { kind, o: Object.assign({}, o), uniforms: {}, binds: {}, anims: new Map(), px: null }); return ref; };
+    const add = (kind, o) => { const ref = next++; cr.items.set(ref, { kind, o: Object.assign({}, o), uniforms: {}, binds: {}, anims: new Map(), parts: new Map(), px: null }); return ref; };
+    const partOf = (ref, n) => cr.items.get(ref).parts.get(n);
     cr.asset = (o) => add('asset', o);
     cr.effect = (o) => add('effect', o);
+    cr.mesh = (o) => add('mesh', o);
+    cr.part = (ref, n, o) => { cr.items.get(ref).parts.set(n, { o: Object.assign({}, o), uniforms: {}, binds: {}, transform: {}, geometry: null }); return true; };
+    cr.geometry = (ref, n, g) => { partOf(ref, n).geometry = g; return true; };
+    cr.transform = (ref, n, t) => { Object.assign(partOf(ref, n).transform, t); return true; };
     cr.pixels = (ref, rects, px) => { cr.items.get(ref).px = Buffer.from(px); };
-    cr.uniform = (ref, name, v) => { cr.items.get(ref).uniforms[name] = Array.from(v); };
-    cr.bind = (ref, sampler, asset) => { cr.items.get(ref).binds[sampler] = asset; };
+    cr.uniform = (ref, name, v, o) => { (o && o.part ? partOf(ref, o.part) : cr.items.get(ref)).uniforms[name] = Array.from(v); };
+    cr.bind = (ref, sampler, asset, part) => { (part ? partOf(ref, part) : cr.items.get(ref)).binds[sampler] = asset; };
     let anim = 1;
     cr.animate = (ref, o) => { const a = o.anim || anim++; cr.items.get(ref).anims.set(a, o); return a; };
     cr.stop = (ref, a) => { cr.items.get(ref).anims.delete(a); };
@@ -50,7 +60,7 @@ function recorder() {
     cr.host = (into, o) => { cr.hosts[o.target] = Object.assign({ into }, o); return true; };
     cr.unhost = (target) => { delete cr.hosts[target]; };
     cr.ready = true; cr.backend = 'id7'; cr.targets = 'map:1088x480,panel:1920x720,hud:800x480';
-    cr.hostLayers = true; cr.hostHide = true;
+    cr.hostLayers = true; cr.hostHide = true; cr.renderState = true;
     return cr;
 }
 
@@ -84,7 +94,24 @@ function recorder() {
     let seq = 0;
     cr.items.forEach((it, ref) => {
         if (it.kind === 'asset') assets[ref] = { w: it.o.w, h: it.o.h, r8: it.o.format === 'r8', px: it.px.toString('base64') };
-        else {
+        else if (it.kind === 'mesh') {
+            // each part's pose where its animations end
+            const parts = [];
+            Array.from(it.parts.keys()).sort((a, b) => a - b).forEach((n) => {
+                const pt = it.parts.get(n), t = Object.assign({}, pt.transform);
+                it.anims.forEach((a) => {
+                    if (a.part !== n || a.property !== 'rotate') return;
+                    const v = a.keys.trim().split(' ').pop().split(':')[1].split(',').map(Number);
+                    t.rx = v[0]; t.ry = v[1]; t.rz = v[2];
+                });
+                const g = pt.geometry;
+                parts.push({ vs: pt.o.vs, fs: pt.o.fs, depthWrite: pt.o.depth_write !== 0, uniforms: pt.uniforms, binds: pt.binds, pose: Array.from(M3D.pose(t)),
+                    pos: g.positions, nor: g.normals, uv: g.texcoords, col: g.colors, idx: g.indices });
+            });
+            const o = it.o;
+            layers.push({ kind: 'mesh', order: (ORDER[o.klass] || 1) * 1000 + (o.z || 0) * 10, seq: seq++, x: o.x || 0, y: o.y || 0, w: o.w || size[0], h: o.h || size[1],
+                fov: o.fov || 30, near: o.near || 0.1, far: o.far || 100, cam: [o.cx || 0, o.cy || 0, o.cz || 0], parts });
+        } else {
             let rotate = it.o.rotate || 0;
             it.anims.forEach((a) => { if (a.property === 'rotate') { const k = a.keys.trim().split(' ').pop(); rotate = Number(k.split(':')[1]); } });
             layers.push({ order: (ORDER[it.o.klass] || 1) * 1000 + (it.o.z || 0) * 10, seq: seq++, x: it.o.x || 0, y: it.o.y || 0, w: it.o.w || size[0], h: it.o.h || size[1],
@@ -101,8 +128,10 @@ function recorder() {
     const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
     const p = await b.newPage({ viewport: { width: size[0], height: size[1] } });
     await p.setContent('<body style="margin:0;background:#000"><canvas id=c width=' + size[0] + ' height=' + size[1] + '></canvas></body>');
+    await p.addScriptTag({ content: fs.readFileSync(path.join(__dirname, '..', 'apps', 'swc_cluster', 'm3d.js'), 'utf8') });
     const err = await p.evaluate(({ assets, layers, W, H }) => {
-        const gl = document.getElementById('c').getContext('webgl', { premultipliedAlpha: false, preserveDrawingBuffer: true });
+        const gl = document.getElementById('c').getContext('webgl', { premultipliedAlpha: false, preserveDrawingBuffer: true, depth: true, antialias: true });
+        const M = window.SwcM3d;
         gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
         gl.enable(gl.BLEND);
         const tex = {};
@@ -121,8 +150,52 @@ function recorder() {
         const buf = gl.createBuffer();
         gl.bindBuffer(gl.ARRAY_BUFFER, buf);
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+        const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) + '\n' + src); return s; };
+        const setUniforms = (prog, uniforms, binds, mats) => {
+            const n = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS);
+            let unit = 0;
+            for (let i = 0; i < n; i++) {
+                const info = gl.getActiveUniform(prog, i), name = info.name.replace(/\[0\]$/, ''), loc = gl.getUniformLocation(prog, info.name);
+                if (info.type === gl.SAMPLER_2D) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex[binds[name]]); gl.uniform1i(loc, unit++); continue; }
+                if (info.type === gl.FLOAT_MAT4) { if (mats && mats[name]) gl.uniformMatrix4fv(loc, false, new Float32Array(mats[name])); continue; }
+                const v = uniforms[name];
+                if (!v) continue;
+                if (info.type === gl.FLOAT) gl.uniform1fv(loc, v);
+                else if (info.type === gl.FLOAT_VEC2) gl.uniform2fv(loc, v);
+                else if (info.type === gl.FLOAT_VEC3) gl.uniform3fv(loc, v);
+                else if (info.type === gl.FLOAT_VEC4) gl.uniform4fv(loc, v);
+            }
+        };
+        const drawMesh = (l) => {
+            // cluster-render: the layer's own pass over its rect, depth cleared, colour kept
+            gl.enable(gl.SCISSOR_TEST); gl.viewport(l.x, H - l.y - l.h, l.w, l.h); gl.scissor(l.x, H - l.y - l.h, l.w, l.h);
+            gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT); gl.disable(gl.CULL_FACE);
+            const P = M.perspective(l.fov, l.w / l.h, l.near, l.far), V = M.invert(M.translate(l.cam[0], l.cam[1], l.cam[2]));
+            for (const pt of l.parts) {
+                const prog = gl.createProgram();
+                gl.attachShader(prog, sh(gl.VERTEX_SHADER, pt.vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, pt.fs));
+                gl.linkProgram(prog);
+                if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+                gl.useProgram(prog);
+                const Mm = Float64Array.from(pt.pose), mv = M.mul(V, Mm);
+                setUniforms(prog, pt.uniforms, pt.binds, { u_m: Mm, u_v: V, u_p: P, u_mv: mv, u_mvp: M.mul(P, mv), u_normal: M.transpose(M.invert(mv)) });
+                [['a_position', pt.pos, 3], ['a_normal', pt.nor, 3], ['a_texcoord', pt.uv, 2], ['a_color', pt.col, 4]].forEach(([name, data, k]) => {
+                    const at = gl.getAttribLocation(prog, name);
+                    if (at < 0) return;
+                    const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+                    gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, k, gl.FLOAT, false, 0, 0);
+                });
+                const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(pt.idx), gl.STATIC_DRAW);
+                gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+                gl.depthMask(pt.depthWrite);
+                gl.drawElements(gl.TRIANGLES, pt.idx.length, gl.UNSIGNED_SHORT, 0);
+                for (let a = 0; a < 8; a++) gl.disableVertexAttribArray(a);
+            }
+            gl.depthMask(true); gl.disable(gl.DEPTH_TEST); gl.disable(gl.SCISSOR_TEST); gl.viewport(0, 0, W, H);
+            gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        };
         for (const l of layers) {
-            const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) + '\n' + src); return s; };
+            if (l.kind === 'mesh') { try { drawMesh(l); } catch (e) { return String(e.message); } continue; }
             const prog = gl.createProgram();
             try { gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, l.fs)); } catch (e) { return String(e.message); }
             gl.linkProgram(prog);

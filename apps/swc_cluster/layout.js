@@ -34,6 +34,7 @@
     const CHARS = ' 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-/%°.:×+' + ICON_NAMES.map((n) => ICONS[n]).join('');
     // rows: 3 of glyphs, then one whose first pixels hold each glyph's advance (shaders.js reads them)
     const ATLAS = { cellW: 64, cellH: 96, cols: 32, rows: 4, glyphRows: 3 };
+    const SDF_SPREAD = 6;       // glyphs-sdf.wad: atlas px of distance each side of a glyph's edge (0..1 = -6..+6)
     const ASPECT = ATLAS.cellW / ATLAS.cellH;
     const KLASS = 'content';
     const MAP_SIZE = [1088, 480];
@@ -280,5 +281,5 @@
         return { level: Math.round(level * 200) / 200, color };
     }
 
-    return { compile, codes, codeOf, valueOf, textCodes, barState, scale, mapPart, fullOf, CHARS, ATLAS, ICONS, ICON_NAMES, MAP_SIZE };
+    return { compile, codes, codeOf, valueOf, textCodes, barState, scale, mapPart, fullOf, gaugeRole, CHARS, ATLAS, ICONS, ICON_NAMES, MAP_SIZE, SDF_SPREAD };
 }));

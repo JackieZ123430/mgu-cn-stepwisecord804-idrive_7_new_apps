@@ -16,6 +16,8 @@
  *   n.sent                         messages sent
  *
  * drive 'direct' sets the angle at once instead (cr.set rotate): the old way, kept to compare on the car.
+ * part: the needle is a mesh layer's part (scene3d.js) turned about z (right-handed: a clockwise angle is -z), its
+ * keys three values each; direct sets its transform.
  */
 const MIN_DEG = 0.1;            // smaller changes than this aren't sent (a needle at rest sends nothing)
 
@@ -29,6 +31,7 @@ class Needle {
         this.a0 = o.from === undefined ? -135 : o.from;
         this.a1 = o.to === undefined ? 135 : o.to;
         this.drive = o.drive || (() => 'anim');
+        this.part = o.part || 0;
         this.anim = 0;
         this.from = this.a0;    // the segment playing: from -> to, since, over ms
         this.to = this.a0;
@@ -53,13 +56,16 @@ class Needle {
         const to = this.angleOf(value), from = this.at(now);
         if (Math.abs(to - this.to) < MIN_DEG && Math.abs(to - from) < MIN_DEG) return false;
         const r = (a) => Math.round(a * 100) / 100;
+        const key = (a) => (this.part ? '0,0,' + r(-a) : String(r(a)));
         if (this.drive() === 'direct') {
             if (this.anim) { this.cr.stop(this.ref, this.anim); this.anim = 0; }
-            this.cr.set(this.ref, { rotate: r(to) });
+            if (this.part) this.cr.transform(this.ref, this.part, { rz: r(-to) });
+            else this.cr.set(this.ref, { rotate: r(to) });
             this.from = this.to = to; this.ms = 0; this.since = now;
         } else {
-            const ms = Math.max(1, Math.round(durMs));
-            this.anim = this.cr.animate(this.ref, { property: 'rotate', anim: this.anim, keys: '0:' + r(from) + ' ' + ms + ':' + r(to) });
+            const ms = Math.max(1, Math.round(durMs)), o = { property: 'rotate', anim: this.anim, keys: '0:' + key(from) + ' ' + ms + ':' + key(to) };
+            if (this.part) o.part = this.part;
+            this.anim = this.cr.animate(this.ref, o);
             this.from = from; this.to = to; this.since = now; this.ms = ms;
         }
         this.sent++;

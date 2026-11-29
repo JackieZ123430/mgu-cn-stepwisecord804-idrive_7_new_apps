@@ -60,13 +60,15 @@ function fakeCr() {
     let ref = 0, anim = 0;
     const rec = (op) => function () { cr.calls.push([op].concat(Array.prototype.slice.call(arguments))); };
     ['pixels', 'uniform', 'bind', 'set', 'stop', 'drop', 'close'].forEach((op) => { cr[op] = rec(op); });
+    ['part', 'geometry', 'transform'].forEach((op) => { cr[op] = function () { rec(op).apply(null, arguments); return true; }; });
     cr.asset = (o) => { cr.calls.push(['asset', o]); return ++ref; };
     cr.effect = (o) => { cr.calls.push(['effect', o]); return ++ref; };
+    cr.mesh = (o) => { cr.calls.push(['mesh', o]); return ++ref; };
     cr.animate = (r, o) => { cr.calls.push(['animate', r, o]); return o.anim || ++anim; };
     cr.connect = () => { cr.calls.push(['connect']); };
     cr.host = (into, o) => { cr.calls.push(['host', into, o]); return true; };
     cr.unhost = (target) => { cr.calls.push(['unhost', target]); };
-    cr.hostLayers = true; cr.hostHide = true;
+    cr.hostLayers = true; cr.hostHide = true; cr.renderState = true;
     cr.ready = false; cr.backend = 'id7'; cr.targets = 'map:1088x480,panel:1920x720,hud:800x480';
     cr.count = (op) => cr.calls.filter((c) => c[0] === op).length;
     cr.last = (op) => cr.calls.filter((c) => c[0] === op).pop();
@@ -515,6 +517,88 @@ function fakeService(sockPath) {
     });
     return new Promise((res) => server.listen(sockPath, () => res({ server, msgs })));
 }
+const S3D = require(path.join(APP, 'scene3d'));
+const M3D = require(path.join(APP, 'm3d'));
+const ADV = S3D.advancesOf(require(path.join(APP, 'art')).load(path.join(APP, 'glyphs-sdf.wad')));
+test('3D: the scene keeps within cluster-render\'s limits, every part drawable, each turn about one axis', () => {
+    [{ unit: 'kmh', tachMax: 8000, redline: 7000 }, { unit: 'mph', tachMax: 10000, redline: 9000, maxPower: 300, maxTorque: 500 }, { unit: 'kmh', tachMax: 6000, redline: null }].forEach((env) => {
+        const s = S3D.describe('sport3d', Object.assign({ speedMax: 260, tankSize: 60 }, env), ADV);
+        let indices = 0;
+        s.parts.forEach((p) => {
+            const g = p.geometry, v = g.positions.length / 3;
+            ok(v >= 1 && v <= 65535 && Number.isInteger(v), p.name + ': ' + v + ' vertices');
+            eq([g.normals.length, g.texcoords.length, g.colors.length], [v * 3, v * 2, v * 4], p.name + ': every attribute for every vertex');
+            ok(g.indices.length % 3 === 0 && g.indices.length <= 196605 && g.indices.every((i) => i < v), p.name + ': whole triangles, indices in range');
+            ok([].concat(g.positions, g.normals, g.texcoords, g.colors).every((x) => isFinite(x)), p.name + ': finite');
+            const u = Object.keys(p.uniforms);
+            ok(u.length + (p.sdf ? 1 : 0) <= 32 && u.reduce((n, k) => n + p.uniforms[k].length, 0) <= 4096, p.name + ': uniforms');
+            ok(u.every((k) => p.uniforms[k].length <= 4 || p.uniforms[k].length % 4 === 0), p.name + ': arrays as vec4');
+            if (p.transform) ok(['rx', 'ry', 'rz'].filter((k) => p.transform[k]).length <= 1, p.name + ': one axis');
+            indices += g.indices.length;
+        });
+        ok(indices <= 393216, indices + ' indices in the layer');
+        eq(s.parts.filter((p) => p.role && p.role.needle).length, 1, 'one needle');
+        eq(s.parts[s.parts.length - 1].name, 'needle', 'drawn last, over everything');
+        const first = s.parts.findIndex((p) => p.clear);
+        ok(s.parts.slice(first).every((p) => p.clear), 'the see-through parts after the solid ones');
+        eq(s.parts.some((p) => p.name === 'red zone'), !!env.redline, 'a red zone only with a redline');
+    });
+    ok(/^#version 100/.test(require(path.join(APP, 'shaders3d')).VS) && /^#version 100/.test(require(path.join(APP, 'shaders3d')).READOUT), 'GLSL ES 1.00');
+});
+test('3D: the camera puts the plane z = 0 on the cluster\'s pixels', () => {
+    const c = S3D.CAMERA, P = M3D.perspective(c.fov, 1920 / 720, c.near, c.far), V = M3D.invert(M3D.translate(0, 0, c.cz)), PV = M3D.mul(P, V);
+    const px = (x, y) => { const q = [0, 1, 2, 3].map((r) => PV[r] * x + PV[4 + r] * y + PV[12 + r]); return [(q[0] / q[3] + 1) / 2 * 1920, (1 - q[1] / q[3]) / 2 * 720]; };
+    near(px(-960, 360)[0], 0, 0.5); near(px(-960, 360)[1], 0, 0.5);
+    near(px(960, -360)[0], 1920, 0.5); near(px(960, -360)[1], 720, 0.5);
+    near(px(0, -12)[1], 372, 0.5, 'the rev counter\'s middle');
+});
+test('3D: on the cluster: one mesh layer, its parts, the needle turned by the renderer, readouts and gauges by uniforms', () => {
+    const r = rig();
+    r.d.sync(); r.ready();
+    r.send.rpm(800); r.send.kmh(50); r.send.temp(90); r.send.fuel(30); r.d.sync();
+    r.d.select('sport-3d');
+    const cr = r.cr();
+    eq(r.d.status().design.id, 'sport-3d');
+    ok(r.d.status().shown, r.d.status().why);
+    const meshes = cr.calls.filter((c) => c[0] === 'mesh');
+    eq(meshes.length, 1);
+    eq([meshes[0][1].w, meshes[0][1].h, meshes[0][1].projection, meshes[0][1].fov], [1920, 720, 'perspective', 24]);
+    const mesh = 1 + cr.calls.filter((c) => c[0] === 'asset' || c[0] === 'effect' || c[0] === 'mesh').indexOf(meshes[0]);
+    const parts = cr.calls.filter((c) => c[0] === 'part');
+    ok(parts.length > 20 && parts.every((c, i) => c[1] === mesh && c[2] === i + 1), parts.length + ' parts, numbered from 1');
+    eq(cr.calls.filter((c) => c[0] === 'geometry').length, parts.length, 'geometry for each');
+    ok(parts.filter((c) => c[3].depth_write === 0).length > 5, 'see-through parts don\'t write depth');
+    const sdf = cr.calls.filter((c) => c[0] === 'asset').pop()[1];
+    eq([sdf.format, sdf.w, sdf.h], ['r8', 2048, 384], 'the distance-field atlas');
+    eq(cr.last('host')[2].hide, true, 'no map window: the phone\'s map hosted hidden');
+    // the needle: a part turned about z by the renderer
+    const n0 = cr.count('animate');
+    r.clock.t += 50; r.send.rpm(3000);
+    const a = cr.last('animate');
+    eq(cr.count('animate'), n0 + 1);
+    eq([a[1], typeof a[2].part, a[2].property], [mesh, 'number', 'rotate']);
+    ok(/^0:0,0,-?[\d.]+ \d+:0,0,-?[\d.]+$/.test(a[2].keys), a[2].keys);
+    // readouts and gauges: uniforms of their parts
+    const u0 = cr.count('uniform');
+    r.send.kmh(100); r.send.temp(110); r.d.sync();
+    const sent = cr.calls.slice(-(cr.count('uniform') - u0)).filter((c) => c[0] === 'uniform');
+    ok(sent.some((c) => c[2] === 'u_text' && c[4].part > 0 && c[3].map((i) => CHARS[i]).join('').trim() === '104'), 'the speed as the speedometer shows it');
+    ok(sent.some((c) => c[2] === 'u_level' && c[4].part > 0 && c[3][1] === 1 && c[3][0] === 0.75), 'coolant 110 C on its gauge');
+    // back to a flat design: the 3D layers go
+    const drops = cr.count('drop');
+    r.d.select('classic');
+    ok(cr.count('drop') >= drops + 3, 'the atlas, the background and the mesh dropped');
+    eq(r.d.view.built.theme.name, 'Classic');
+});
+test('3D: a design names its scene; an unknown one is drawn flat', () => {
+    eq(T.normalize({ scene: 'sport3d', pieces: [{ type: 'dial' }] }).theme.scene, 'sport3d');
+    const r = T.normalize({ scene: 'warp', pieces: [{ type: 'dial' }] });
+    eq([r.theme.scene, r.problems.length], [undefined, 1]);
+    eq(T.normalize({ scene: 'sport3d', target: 'map', pieces: [{ type: 'dial' }] }).theme.scene, undefined, 'the whole cluster only');
+    const cr = fakeCr(), nd = new Needle(cr, 3, { min: 0, max: 8000, from: -100, to: 100, part: 9, drive: () => 'direct' });
+    nd.point(8000, 40, 0);
+    eq(cr.last('transform').slice(1), [3, 9, { rz: -100 }], 'direct: the part\'s turn set');
+});
 test('client: the real cluster-render client sends the layout, then one animate per sample', async () => {
     const sock = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'swc-cr-')), 'render.sock');
     const svc = await fakeService(sock);

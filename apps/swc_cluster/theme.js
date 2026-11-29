@@ -25,6 +25,9 @@
 }(this, function () {
     'use strict';
     const SIZES = { panel: [1920, 720], map: [1088, 480] };
+    // 3D designs (scene3d.js): a design with "scene" is drawn as that scene on the car; its pieces are its flat look
+    // (what the designer shows and edits)
+    const SCENES = ['sport3d'];
     // torque (Nm, the engine unit's), power (kW, from torque and engine speed), hp (the same in hp)
     const GAUGE = ['fuel', 'coolant', 'oil', 'rpm', 'speed', 'torque', 'power', 'hp'];
     const VALUES = {
@@ -131,6 +134,10 @@
         if (!(input && typeof input === 'object')) problems.push('not a theme: an empty one used');
         if (t.schema !== undefined && t.schema !== 1) problems.push('schema ' + t.schema + ': made for a newer version, read as schema 1');
         const out = { schema: 1, name: String(t.name || 'Untitled').slice(0, 40), target: SIZES[t.target] ? t.target : 'panel', background: {}, pieces: [] };
+        if (t.scene !== undefined) {
+            if (SCENES.indexOf(t.scene) >= 0 && out.target === 'panel') out.scene = t.scene;
+            else problems.push('scene "' + t.scene + '": not a 3D scene this version has (or not on the whole cluster), drawn flat');
+        }
         if (t.target !== undefined && !SIZES[t.target]) problems.push('target "' + t.target + '": panel used');
         const bg = t.background && typeof t.background === 'object' ? t.background : {};
         Object.keys(BACKGROUND).forEach((k) => { out.background[k] = field(BACKGROUND[k], bg[k], 'background.' + k, problems); });
@@ -155,5 +162,5 @@
         return { theme: out, problems, layers };
     }
 
-    return { normalize, color, PIECES, BACKGROUND, VALUES, SIZES, MAX_PIECES, MAX_LAYERS, ICON_NAMES, layersOf };
+    return { normalize, color, PIECES, BACKGROUND, VALUES, SIZES, SCENES, MAX_PIECES, MAX_LAYERS, ICON_NAMES, layersOf };
 }));

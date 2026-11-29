@@ -30,6 +30,7 @@ const S = require('./shaders');
 const L = require('./layout');
 const T = require('./theme');
 const { Needle } = require('./needle');
+const { Scene3D } = require('./scene3d');
 
 const LATENCY = T.normalize({
     schema: 1, name: 'Latency test', target: 'map',
@@ -68,6 +69,14 @@ class ClusterView {
 
     build(theme, env, drive) {
         if (this.built) this.drop();
+        if (theme.scene) {
+            // a 3D design: its scene draws it (scene3d.js); this view hands on to it
+            this.s3 = this.s3 || new Scene3D(this.cr, { dir: this.dir, log: this.log });
+            this.s3.build(theme, env, drive);
+            this.needles = this.s3.needles; this.map = this.s3.map; this.mapLive = false;
+            this.built = this.s3.built;
+            return;
+        }
         const c = L.compile(theme, env), target = c.target;
         const needsGlyphs = c.layers.some((l) => l.binds && l.binds.u_glyphs);
         const glyphRef = needsGlyphs ? this._glyphAsset(target) : null;
@@ -104,6 +113,7 @@ class ClusterView {
     }
 
     setMapLive(on) {
+        if (this.s3 && this.s3.built) return this.s3.setMapLive(on);
         on = !!on;
         if (!this.built || this.map !== 'window' || on === this.mapLive || !this.hole) return false;
         this.mapLive = on;
@@ -114,6 +124,7 @@ class ClusterView {
 
     update(values) {
         if (!this.built) return false;
+        if (this.s3 && this.s3.built) return this.s3.update(values);
         let sent = false;
         this.texts.forEach((t) => {
             const c = L.textCodes(t.role, values, this.built.env), key = c.join(',');
@@ -136,6 +147,11 @@ class ClusterView {
     }
 
     drop() {
+        if (this.s3 && this.s3.built) {
+            this.s3.drop();
+            this.needles = []; this.map = null; this.mapLive = false; this.built = null;
+            return;
+        }
         if (this.map) this.cr.unhost('map');           // (the map goes back to its own place)
         for (let i = this.refs.length - 1; i >= 0; i--) this.cr.drop(this.refs[i]);
         this.refs = []; this.needles = []; this.texts = []; this.bars = [];
