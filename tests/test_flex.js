@@ -252,6 +252,35 @@ test('bm3find: one candidate without a change in the gauge value isn\'t taken ye
     eq([st.state, st.found], ['one', null], 'confirmed only across a fill-up');
     ok(m.reads.every((n) => n <= 0x40) && m.reads.some((n) => n === 0x10), 'fell back to 16-byte reads');
 });
+test('bm3find: watched between looks: a live value shows itself, one straying from the gauge goes; picked by the driver', async () => {
+    let t = 0;
+    const m = fakeMemory({ e: 9.8 }), fs = memFs();
+    const f = new Bm3Finder(m.read, { fs, file: '/f', now: () => t });
+    await f.scan(10);
+    const n0 = f.status().count;
+    for (let k = 0; k < 4; k++) { m.setE(k % 2 ? 9.4 : 9.8); t += 5000; await f.watch(); }     // the sensor wobbles
+    const top = f.ranked()[0];
+    eq([top.address, top.moves > 0], [0x600381A2, true], 'the live one first');
+    m.setE(31); t += 5000; await f.watch();                                                    // far from E10 (a wrong value)
+    ok(!f.s.candidates.some((c) => c.indexOf('418:') === 0), 'strayed from the gauge: dropped');
+    ok(f.status().count <= n0);
+    const g = new Bm3Finder(fakeMemory({ e: 9.8 }).read, { fs: memFs(), file: '/g', now: () => 0 });
+    await g.scan(10);
+    eq(g.pick('418:u8_255'), { address: 0x600381A2, type: 'u8_255', picked: true });
+    eq(g.status().state, 'found');
+    eq(g.pick('9999:u8'), null, 'only a candidate');
+});
+test('bm3find: kept by 0.8.0 without the gauge value: taken from its one value; after the drive, watched without dropping', async () => {
+    let t = 0;
+    const fs = memFs();
+    fs.files['/o'] = JSON.stringify({ rom: 'R4C9L8S02KTYZ1', base: 0x60038000, candidates: ['418:u8_255', '5:u8'], lo: 10, hi: 10, scans: 1, found: null, at: 0 });
+    const m = fakeMemory({ e: 31 });
+    const f = new Bm3Finder(m.read, { fs, file: '/o', now: () => t }).load();
+    eq(f.s.e, 10);
+    t = 2 * 3600 * 1000; await f.watch();
+    eq(f.s.candidates.length, 2, 'hours later (maybe a fill-up since): nothing dropped');
+    eq(f.ranked().filter((c) => c.key === '418:u8_255')[0].now, 30.98, 'its value shown');
+});
 test('bm3find: no marker, an unknown build, a DME that refuses: said, nothing found', async () => {
     let st = await new Bm3Finder((s) => Promise.resolve([0x63].concat(new Array(s.data[5]).fill(0))), { fs: memFs(), file: '/x' }).scan(10);
     eq(st.state, 'error'); ok(/no bootmod3 marker/.test(st.why), st.why);

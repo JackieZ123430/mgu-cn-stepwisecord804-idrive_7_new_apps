@@ -40,8 +40,8 @@ const { History } = require('./history');
 const { TankLearner } = require('./tank');
 
 const W = 1600, H = 520;
-const TABS = ['Ethanol', 'Fill-up', 'History', 'Source'];
-const PG_E = 0, PG_FILL = 1, PG_HIST = 2, PG_SRC = 3;
+const TABS = ['Ethanol', 'Fill-up', 'History', 'Source', 'Find'];
+const PG_E = 0, PG_FILL = 1, PG_HIST = 2, PG_SRC = 3, PG_FIND = 4;
 const HOUR = 3600 * 1000, DAY = 24 * HOUR;
 const MARKS = [10, 30, 50, 85];
 const NRC = { 0x11: 'service not supported', 0x12: 'not supported', 0x13: 'wrong length', 0x22: 'conditions not correct',
@@ -173,6 +173,8 @@ mgu.run({
             try {
                 if (!demo()) {
                     await reader.poll();
+                    // between looks: the finder's candidates read again (live ones show themselves)
+                    if (!RAM && !finder.status().found && finder.status().count > 1) await finder.watch();
                     const c = sourceSet() === 'manual' ? { value: num('manualE', 10), at: Date.now() } : reader.current();
                     if (c && c.at > Date.now() - 1000) history.add(c.value, c.at);
                 }
@@ -418,6 +420,39 @@ mgu.run({
             cv.text('Reading only, nothing is written. Ignition on: the DME doesn\'t answer while the car sleeps. Close the app while flashing the DME.', 48, p.y + p.h - 20, 18, t.dim);
         }
 
+        /* ---------- Find: bootmod3's candidates, live, to pick the one that follows the flex gauge ---------- */
+        function drawFind(cv, t) {
+            const bottom = G.pageBottom(cv), st = finder.status();
+            const p = G.panel(cv, t, 24, G.TOP, 1552, bottom - G.TOP - 8, 'Find E% in bootmod3\'s memory');
+            const pick = (key) => () => {
+                const f = finder.pick(key);
+                if (f) { setRam(f); settings.set('source', 'auto'); log.info('E% picked in bootmod3\'s memory at ' + hex(f.address)); }
+                return render();
+            };
+            if (RAM) {
+                cv.text('Reading E% from ' + RAM.label + ' (' + (RAM.type || 'type not set') + ')' + (st.found && st.found.picked ? ', picked by you' : ''), 48, G.TOP + 90, 24, t.ok || t.text, { font: 'bold', literal: true });
+                const r = reader.results.RAM;
+                cv.text(r && r.state === 'ok' ? 'It reads ' + r.value + ' % now. Wrong? Start again, and pick another.' : 'Not read yet.', 48, G.TOP + 130, 20, t.dim);
+                G.button(cv, t, 48, G.TOP + 160, 260, 52, 'Start again', () => { finder.forget(); if (!SET_RAM) { RAM = null; SOURCES = STANDARD; reader.sources = SOURCES; reader.reprobe(); } return render(); }, { key: 'find-reset', confirm: true });
+                return;
+            }
+            const head = st.state === 'error' ? st.why : st.count === null ? 'Set Read E% from to By hand, then to what your flex gauge shows (- then + if it already does).'
+                : 'bootmod3 build ' + st.rom + '  ·  block ' + hex(st.base) + '  ·  ' + st.count + ' places' + (typeof finder.s.e === 'number' ? ' read like E' + Math.round(finder.s.e) : ' match') + '  ·  watched while the app is open';
+            cv.text(head, 48, G.TOP + 76, 20, st.state === 'error' ? t.warn : t.dim, { literal: true });
+            cv.text('Use the one whose value follows your flex gauge. A live one moves a little; settings never do. Or wait for your next fill-up.', 48, G.TOP + 104, 18, t.dim);
+            finder.ranked().slice(0, 5).forEach((c, i) => {
+                const y = G.TOP + 140 + i * 62;
+                cv.fillRect(48, y - 8, 1504, 1, withAlpha(t.tick, 0.3));
+                cv.text(hex(c.address) + '  ' + c.type, 48, y + 22, 22, t.text, { font: 'bold', literal: true });
+                const now = typeof c.now === 'number' ? c.now.toFixed(2) + ' %' : '--';
+                cv.text(now, 760, y + 22, 26, c.moves ? t.ok || t.text : t.text, { align: 'right', font: 'bold' });
+                const how = c.moves ? 'live: moved ' + c.moves + 'x, ' + c.min + ' to ' + c.max : c.fraction ? 'steady, with a fraction (measured?)' : 'steady';
+                cv.text(how, 800, y + 22, 18, c.moves ? t.text : t.dim);
+                G.button(cv, t, 1392, y - 2, 160, 48, 'Use', pick(c.key), { key: 'pick-' + c.key, confirm: true });
+            });
+            if (st.count > 5) cv.text('and ' + (st.count - 5) + ' more', 48, G.TOP + 140 + 5 * 62 + 8, 18, t.dim);
+        }
+
         /* ---------- frame ---------- */
         let page = 0;
         async function render() {
@@ -426,6 +461,7 @@ mgu.run({
             if (page === PG_E) drawEthanol(cv, t);
             else if (page === PG_FILL) drawFill(cv, t);
             else if (page === PG_HIST) drawHistory(cv, t);
+            else if (page === PG_FIND) drawFind(cv, t);
             else drawSource(cv, t);
             G.frame(cv, t, TABS, page, [demo() && { text: 'DEMO' }]);
             await ui.image('MAIN_GFX', cv);

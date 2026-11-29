@@ -15,6 +15,12 @@
  * A scan must only use a gauge value that is true now: the app scans shortly after the value set by hand changes
  * (the driver just read the gauge), never on an old one, or the right place would be thrown out after a fill-up.
  *
+ *   watch()  between looks: the candidates read again; within WATCH_MS of the last look (the same drive: no fill-up
+ *            since) one that drifts more than DRIFT from the gauge value is dropped; one that moves (a live value:
+ *            a sensor's reading wobbles, a setting never does) is marked. ranked(): live ones first, then those
+ *            with a fraction (a measured value), with their value now: the driver can pick() the one that follows
+ *            the flex gauge.
+ *
  *   const f = new Bm3Finder(read, { file, fs, now, log }).load()
  *     read({ sid: 0x23, data }) -> Promise of the reply bytes (null: no answer, undefined: not sent)
  *   await f.scan(gaugeE)   -> f.status()   { state, rom, base, count, sample: [{ address, type, value }], found, why }
@@ -26,6 +32,8 @@ const MARKER_SIZE = 0xFF;
 const PIECES = [0x40, 0x10, 0x04];          // read sizes tried, largest first (some DMEs refuse long reads)
 const TOLERANCE = 1.5;                       // % between the gauge and a candidate
 const TO_CONFIRM = 3;                        // % the gauge values must span before a single candidate is the place
+const WATCH_MS = 30 * 60 * 1000;             // watched this long after a look (the same drive)
+const DRIFT = 2.5;                           // % a watched candidate may stray from the gauge value
 
 const hex = (n) => '0x' + (n >>> 0).toString(16).toUpperCase();
 
@@ -59,9 +67,10 @@ class Bm3Finder {
         this.fs = o.fs || require('fs');
         this.log = o.log;
         this.now = o.now || Date.now;
-        this.s = { rom: null, base: null, candidates: null, lo: null, hi: null, scans: 0, found: null, at: 0 };
+        this.s = { rom: null, base: null, candidates: null, lo: null, hi: null, scans: 0, found: null, at: 0, e: null };
         this.why = null;
         this.busy = false;
+        this.live = {};             // candidate -> { now, min, max, moves }
     }
 
     load() {
@@ -69,6 +78,8 @@ class Bm3Finder {
             const j = JSON.parse(this.fs.readFileSync(this.file, 'utf8'));
             if (j && typeof j === 'object') this.s = Object.assign(this.s, j);
         } catch (e) { /* none yet */ }
+        // (kept by 0.8.0, which didn't note the gauge value: its one value, when it had one)
+        if ((this.s.e === null || this.s.e === undefined) && this.s.lo !== null && this.s.lo === this.s.hi) this.s.e = this.s.lo;
         return this;
     }
 
@@ -114,7 +125,9 @@ class Bm3Finder {
             this.s.candidates = this.s.candidates ? this.s.candidates.filter((c) => now.indexOf(c) >= 0) : now;
             this.s.lo = this.s.lo === null ? gaugeE : Math.min(this.s.lo, gaugeE);
             this.s.hi = this.s.hi === null ? gaugeE : Math.max(this.s.hi, gaugeE);
-            this.s.scans++; this.s.at = this.now();
+            this.s.scans++; this.s.at = this.now(); this.s.e = gaugeE;
+            this.live = {};
+            this.note(bytes);
             this.sample = this.s.candidates.slice(0, 6).map((c) => {
                 const [at, type] = c.split(':'), T = TYPES[type];
                 return { address: this.s.base + Number(at), type, value: Math.round(T.f(bytes.slice(Number(at), Number(at) + T.size)) * 10) / 10 };
@@ -136,8 +149,61 @@ class Bm3Finder {
         return this.status();
     }
 
+    /** Each candidate's value in these bytes of the block: kept as now / lowest / highest / how often it moved. */
+    note(bytes) {
+        (this.s.candidates || []).forEach((c) => {
+            const [at, type] = c.split(':'), T = TYPES[type], v = Math.round(T.f(bytes.slice(Number(at), Number(at) + T.size)) * 100) / 100;
+            const l = this.live[c];
+            if (!l) this.live[c] = { now: v, min: v, max: v, moves: 0 };
+            else { if (v !== l.now) l.moves++; l.now = v; l.min = Math.min(l.min, v); l.max = Math.max(l.max, v); }
+        });
+    }
+
+    /** The candidates read again (same drive as the last look): those straying from the gauge value go. */
+    async watch() {
+        const s = this.s;
+        if (this.busy || s.found || !s.candidates || !s.candidates.length) return this.status();
+        const prune = typeof s.e === 'number' && this.now() - s.at <= WATCH_MS;
+        this.busy = true;
+        try {
+            const offs = s.candidates.map((c) => Number(c.split(':')[0]));
+            const lo = Math.min.apply(null, offs), hi = Math.min(BLOCK_SIZE, Math.max.apply(null, offs) + 4);
+            const part = await this.bytes(s.base + lo, hi - lo), bytes = new Array(lo).fill(0).concat(part);
+            if (prune) s.candidates = s.candidates.filter((c) => {
+                const [at, type] = c.split(':'), T = TYPES[type];
+                if (Number(at) + T.size > bytes.length) return true;
+                return Math.abs(T.f(bytes.slice(Number(at), Number(at) + T.size)) - s.e) <= DRIFT;
+            });
+            this.note(bytes);
+            this.why = null;
+            this.save();
+        } catch (e) { this.why = e.message; }
+        this.busy = false;
+        return this.status();
+    }
+
+    /** The candidates, likeliest first: moving (live), then with a fraction (measured), then the rest. */
+    ranked() {
+        const s = this.s;
+        return (s.candidates || []).map((c) => {
+            const [at, type] = c.split(':'), l = this.live[c] || {};
+            return { key: c, address: s.base + Number(at), type, now: l.now, min: l.min, max: l.max, moves: l.moves || 0,
+                fraction: typeof l.now === 'number' && Math.abs(l.now - Math.round(l.now)) > 0.04 };
+        }).sort((a, b) => (b.moves > 0) - (a.moves > 0) || b.fraction - a.fraction || TYPES[b.type].size - TYPES[a.type].size || a.address - b.address);
+    }
+
+    /** The driver picked the one that follows the flex gauge. */
+    pick(key) {
+        if (!(this.s.candidates || []).some((c) => c === key)) return null;
+        const [at, type] = key.split(':');
+        this.s.found = { address: this.s.base + Number(at), type, picked: true };
+        if (this.log) this.log.info('bm3find: E% picked at ' + hex(this.s.found.address) + ' (' + type + ')');
+        this.save();
+        return this.s.found;
+    }
+
     /** Start again (another bootmod3 build, or a wrong value set by hand). */
-    forget() { this.s = { rom: null, base: null, candidates: null, lo: null, hi: null, scans: 0, found: null, at: 0 }; this.sample = []; this.why = null; this.save(); }
+    forget() { this.s = { rom: null, base: null, candidates: null, lo: null, hi: null, scans: 0, found: null, at: 0, e: null }; this.sample = []; this.live = {}; this.why = null; this.save(); }
 
     status() {
         const s = this.s, n = s.candidates ? s.candidates.length : null;
@@ -148,4 +214,4 @@ class Bm3Finder {
     }
 }
 
-module.exports = { Bm3Finder, markerRom, matches, MARKER_SIZE, TOLERANCE, TO_CONFIRM, hex };
+module.exports = { Bm3Finder, markerRom, matches, MARKER_SIZE, TOLERANCE, TO_CONFIRM, WATCH_MS, DRIFT, hex };

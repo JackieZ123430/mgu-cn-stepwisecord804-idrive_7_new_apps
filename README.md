@@ -73,7 +73,12 @@ Fuel looks for E% in that block, **only reading**:
 2. 15 s later the app reads bootmod3's marker and its block, 1 KB in reads of at most 64 bytes. Every place
    that reads like your gauge value, stored in any of the usual ways, is a candidate. The Source page shows
    how many.
-3. After your **next fill-up**, set the new value from the gauge. Only places that followed the change are
+3. **Or pick it now:** the **Find** page lists the candidates, likeliest first, with their value right now.
+   They're re-read every few seconds while the app is open: a live value (a sensor's reading wobbles a
+   little) is marked, settings never move, and one that strays far from your gauge value during that drive is
+   dropped. Tap **Use** on the one that follows your flex gauge. The app switches to *Auto* and reads it from
+   then on. Wrong? **Start again** there.
+4. Or, after your **next fill-up**, set the new value from the gauge. Only places that followed the change are
    kept. When one place is left, after values at least 3 % apart, that's it: the app switches to *Auto* and
    reads that one address from then on (kept across restarts). **Start again** on the Source page forgets
    it all.
