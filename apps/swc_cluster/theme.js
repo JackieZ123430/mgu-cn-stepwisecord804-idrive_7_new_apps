@@ -12,7 +12,7 @@
  * A theme (themes/<id>.json):
  *   { "schema": 1, "name": "Classic", "target": "panel" | "map",
  *     "background": { "top", "bottom", "glow" },               colours (glow: its alpha is how strong)
- *     "pieces": [ { "type": "dial" | "text" | "bar" | "arc" | "map", ...see PIECES }, ... ] }   later pieces on top
+ *     "pieces": [ { "type": "dial" | "text" | "bar" | "arc" | "shape" | "map", ...see PIECES }, ... ] }   later on top
  * target: panel = the whole cluster (1920 x 720), over the factory gauges; map = the centre window (1088 x 480)
  * only, the factory dials stay (the cluster in map view).
  * A "map" piece (one, panel designs only) is a window where the phone's map from Maps on cluster
@@ -25,13 +25,16 @@
 }(this, function () {
     'use strict';
     const SIZES = { panel: [1920, 720], map: [1088, 480] };
+    // torque (Nm, the engine unit's), power (kW, from torque and engine speed), hp (the same in hp)
+    const GAUGE = ['fuel', 'coolant', 'oil', 'rpm', 'speed', 'torque', 'power', 'hp'];
     const VALUES = {
-        dial: ['speed', 'rpm', 'coolant', 'oil', 'fuel'],
-        text: ['speed', 'rpm', 'gear', 'unit', 'coolant', 'oil', 'fuel', 'fuelL', 'outside', 'range', 'odometer', 'clock', 'static'],
-        bar: ['fuel', 'coolant', 'oil', 'rpm', 'speed'],
-        arc: ['fuel', 'coolant', 'oil', 'rpm', 'speed'],
+        dial: ['speed', 'rpm', 'coolant', 'oil', 'fuel', 'torque', 'power', 'hp'],
+        text: ['speed', 'rpm', 'gear', 'unit', 'coolant', 'oil', 'fuel', 'fuelL', 'outside', 'range', 'odometer', 'clock',
+            'torque', 'power', 'hp', 'static'],
+        bar: GAUGE,
+        arc: GAUGE,
     };
-    const MAX_PIECES = 24, MAX_LAYERS = 60;       // cluster-render: 64 effect layers a client
+    const MAX_PIECES = 40, MAX_LAYERS = 60;       // cluster-render: 64 effect layers a client
 
     /* Each field: [default, kind, a, b]: kind 'n' number a..b, 'c' colour, 'e' one of a, 's' text up to a chars,
      * 'b' true/false, 'v' a number a..b or the word 'auto' */
@@ -61,12 +64,17 @@
             min: ['auto', 'v', -1000, 100000], max: ['auto', 'v', -1000, 100000], color: ['#ffffff', 'c'], track: ['#292e38', 'c'],
             low: ['auto', 'v', -1000, 100000], lowColor: ['#ff8c1a', 'c'], high: ['auto', 'v', -1000, 100000], highColor: ['#ff3326', 'c'],
         },
+        shape: {
+            kind: ['rect', 'e', ['rect', 'circle']], x: [960, 'n', -400, 2400], y: [360, 'n', -400, 1200], w: [400, 'n', 2, 1920], h: [200, 'n', 2, 720],
+            radius: [16, 'n', 0, 360], fill: ['#0b0e14', 'c'], border: ['#2a303b', 'c'], borderWidth: [2, 'n', 0, 40],
+        },
         map: {
             x: [960, 'n', 0, 1920], y: [360, 'n', 0, 720], w: [900, 'n', 64, 1920], h: [520, 'n', 32, 720],
             radius: [28, 'n', 0, 360], fade: [80, 'n', 0, 300], fill: ['#070a10', 'c'], frame: ['#00000000', 'c'], frameWidth: [0, 'n', 0, 20],
         },
         bar: {
-            value: ['fuel', 'e', VALUES.bar], x: [960, 'n', -400, 2400], y: [590, 'n', -400, 1200], w: [400, 'n', 4, 1920], h: [16, 'n', 2, 400],
+            value: ['fuel', 'e', VALUES.bar], x: [960, 'n', -400, 2400], y: [590, 'n', -400, 1200], w: [400, 'n', 2, 1920], h: [16, 'n', 2, 720],
+            vertical: [false, 'b'], segments: [0, 'n', 0, 60], gap: [4, 'n', 0, 40],
             min: ['auto', 'v', -1000, 100000], max: ['auto', 'v', -1000, 100000], color: ['#ffffff', 'c'], track: ['#292e38', 'c'],
             low: ['auto', 'v', -1000, 100000], lowColor: ['#ff8c1a', 'c'], high: ['auto', 'v', -1000, 100000], highColor: ['#ff3326', 'c'],
         },

@@ -71,6 +71,7 @@ function recorder() {
     handlers['de.bmw.infrastructure.VehicleInformation'].statusGearboxDrive({ statusActualGearDrive: gear, statusActualStageDrive: /^[PRN]$/.test(gear) ? gear : 'D' });
     handlers['de.bmw.infotainment.KombiIF'].statusRangeTankStatus({ fluidLevelFuelTank: fuel, range: 412, mileageKilometre: 48213 });
     handlers['de.bmw.infrastructure.EnvironmentalInformation'].ExteriorTemperature({ temperatureExterior: (14 + 40) * 2 });
+    if (handlers['de.bmw.infotainment.drivingexcitement.FES']) handlers['de.bmw.infotainment.drivingexcitement.FES'].statusActualValueTorque2({ actualValueTorqueCrankshaft: Math.round((420 + 1023.5) / 0.5) });
     d.sync();
     if (!d.status().shown) throw new Error('not shown: ' + d.status().why);
     const host = cr.hosts.map;

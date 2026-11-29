@@ -136,9 +136,9 @@ test('theme: bad input is fixed, never thrown: colours, unknown pieces and field
     eq(T.normalize('nope').problems.length > 0, true);
     eq(T.color('#ff800080'), [1, 128 / 255, 0, 0.502]);
 });
-test('theme: at most 24 pieces and 60 layers (cluster-render takes 64 a client)', () => {
+test('theme: at most 40 pieces and 60 layers (cluster-render takes 64 a client)', () => {
     const many = { pieces: [] };
-    for (let i = 0; i < 40; i++) many.pieces.push({ type: 'text', value: 'speed' });
+    for (let i = 0; i < 50; i++) many.pieces.push({ type: 'text', value: 'speed' });
     const r = T.normalize(many);
     eq(r.theme.pieces.length, T.MAX_PIECES);
     const dials = { pieces: [] };
@@ -233,6 +233,31 @@ test('layout: outside temperature, range, odometer (km or mi), clock', () => {
     eq(txt({ text: 'clock' }, { clock: '09:05' }), '09:05');
     eq(txt({ text: 'clock' }, {}), '--:--');
 });
+test('layout: shapes (panels, discs); upright segmented bars; torque, power and hp', () => {
+    const c = L.compile(T.normalize({ pieces: [
+        { type: 'shape', kind: 'rect', x: 400, y: 360, w: 470, h: 330, radius: 12, fill: '#0b0e14', border: '#2a303b', borderWidth: 2 },
+        { type: 'shape', kind: 'circle', x: 960, y: 360, w: 372, h: 500, borderWidth: 4 },
+        { type: 'bar', value: 'coolant', vertical: true, segments: 12, gap: 6, x: 60, y: 380, w: 16, h: 240 },
+        { type: 'dial', value: 'torque' }, { type: 'dial', value: 'power' }] }).theme, ENV);
+    const shapes = c.layers.filter((l) => l.shader === 'SHAPE');
+    eq(shapes.map((l) => [l.x, l.y, l.w, l.h]), [[165, 195, 470, 330], [774, 174, 372, 372]], 'a circle is round: the smaller side');
+    eq(shapes.map((l) => l.uniforms.u_shape), [[0, 12, 2], [1, 16, 4]]);
+    ok(shapes.every((l) => !l.role), 'shapes don\'t change with the car');
+    const bar = c.layers.filter((l) => l.shader === 'BAR')[0];
+    eq([bar.uniforms.u_bar, bar.w, bar.h], [[1, 12, 6], 16, 240]);
+    eq(L.barState(bar.role, { coolant: 90 }).level, 0.5, 'fills upwards the same way');
+    const caps = c.layers.filter((l) => l.role && l.role.text === 'static').map((l) => l.uniforms.u_text.map((i) => CHARS[i]).join('').trim());
+    eq(caps, ['Nm', 'kW']);
+    const dial = (o) => T.normalize({ pieces: [Object.assign({ type: 'dial' }, o)] }).theme.pieces[0];
+    eq(L.scale(dial({ value: 'torque' }), ENV).max, 800);
+    eq(L.scale(dial({ value: 'power' }), ENV).max, 450);
+    eq(L.scale(dial({ value: 'hp' }), ENV).max, 600);
+    const txt = (role, v) => L.textCodes(Object.assign({ cells: 4, align: 'left' }, role), v, ENV).slice(0, 4).map((i) => CHARS[i]).join('').trim();
+    eq(txt({ text: 'torque' }, { torque: 419.6 }), '420');
+    eq(txt({ text: 'power' }, { power: 237.6 }), '238');
+    eq(txt({ text: 'hp' }, { hp: 318.6 }), '319');
+    eq(txt({ text: 'torque' }, {}), '--');
+});
 test('pack: names() lists the files of a pack and of a plain folder', () => {
     const { execFileSync } = require('child_process');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'swc-pack-')), src = path.join(dir, 'themes');
@@ -277,6 +302,7 @@ function rig(sets) {
         temp: (c, o) => handlers['de.bmw.infotainment.vehicle.CDS'].statusEngineTemperature({ temperatureEngineDrive: c + 48, temperatureEngineOilDrive: (o || c) + 48 }),
         gear: (g, s) => handlers['de.bmw.infrastructure.VehicleInformation'].statusGearboxDrive({ statusActualGearDrive: g, statusActualStageDrive: s }),
         fuel: (l) => handlers['de.bmw.infotainment.KombiIF'].statusRangeTankStatus({ fluidLevelFuelTank: l }),
+        torque: (raw) => handlers['de.bmw.infotainment.drivingexcitement.FES'].statusActualValueTorque2({ actualValueTorqueCrankshaft: raw }),
     };
     return { d, settings, send, clock, cr: () => cr, ready: () => { cr.ready = true; cr.emit('ready'); }, panic };
 }
@@ -328,6 +354,19 @@ test('driver: readouts: speed as the speedometer shows it, gear, fuel, coolant; 
     eq(cr.calls.length, n, 'nothing new');
     r.send.gear('G4', 'P'); r.d.sync();
     ok(cr.calls.length > n && cr.last('uniform')[2] === 'u_text');
+});
+test('driver: torque from FES; power from torque and rpm; nothing when there\'s no value', () => {
+    const r = rig();
+    r.d.sync(); r.ready();
+    eq([r.d.values().torque, r.d.values().power, r.d.values().hp], [null, null, null], 'no torque yet');
+    r.send.rpm(5400); r.send.torque((420 + 1023.5) * 2);
+    near(r.d.values().torque, 420, 1e-9);
+    near(r.d.values().power, 420 * 5400 / 9549, 1e-9, 'P = T n / 9549');
+    near(r.d.values().hp, 420 * 5400 / 9549 * 1.34102, 1e-9);
+    r.send.torque(4095);
+    near(r.d.values().torque, 420, 1e-9, '4095 = no value: the last one kept');
+    r.send.torque((-30 + 1023.5) * 2);
+    eq([r.d.values().torque, r.d.values().power], [-30, 0], 'dragging: no negative power');
 });
 test('driver: mph: the speed scale and readout in mph', () => {
     const r = rig({ unit: 'mph' });

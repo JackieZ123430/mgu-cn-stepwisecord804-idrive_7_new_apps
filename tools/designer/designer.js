@@ -35,14 +35,16 @@
         lowColor: 'Below colour', high: 'Warn above', highColor: 'Above colour', top: 'Top', bottom: 'Bottom', glow: 'Glow',
         radius: 'Radius', width: 'Width', fade: 'Edge fade', fill: 'Without a map', frame: 'Frame', frameWidth: 'Frame width',
         needleInner: 'Needle starts at', needleGlow: 'Needle glow', segments: 'Segments (0: one band)', gap: 'Gap between segments',
+        kind: 'Shape', vertical: 'Upright (fills upwards)', border: 'Border', borderWidth: 'Border width',
     };
     const VALUE_NAMES = { speed: 'speed', rpm: 'engine speed', coolant: 'coolant °C', oil: 'oil °C', fuel: 'fuel %', fuelL: 'fuel litres',
-        gear: 'gear', unit: 'speed unit', outside: 'outside °C', range: 'range', odometer: 'odometer', clock: 'clock', static: 'fixed text' };
-    const TYPE_NAMES = { dial: 'Dial', text: 'Readout', bar: 'Bar', arc: 'Arc', map: 'Map window' };
+        gear: 'gear', unit: 'speed unit', outside: 'outside °C', range: 'range', odometer: 'odometer', clock: 'clock',
+        torque: 'torque Nm', power: 'power kW', hp: 'power hp', static: 'fixed text' };
+    const TYPE_NAMES = { dial: 'Dial', text: 'Readout', bar: 'Bar', arc: 'Arc', shape: 'Shape', map: 'Map window' };
 
     /* ---------- the design ---------- */
     let raw = null, sel = -1, compiled = null, problems = [];
-    const sim = { rpm: 4200, kmh: 120, gear: 'D4', fuel: 58, coolant: 92, oil: 104, outside: 14, unit: 'kmh', speedMax: 260, tachMax: 8000, redline: 7000,
+    const sim = { rpm: 4200, kmh: 120, gear: 'D4', fuel: 58, coolant: 92, oil: 104, outside: 14, torque: 420, unit: 'kmh', speedMax: 260, tachMax: 8000, redline: 7000,
         tank: 60, demo: false, map: true };
     const clone = (x) => JSON.parse(JSON.stringify(x));
 
@@ -54,7 +56,8 @@
         const d = new Date(), two = (n) => (n < 10 ? '0' : '') + n;
         return { speed: sim.unit === 'mph' ? ind / 1.609344 : ind, rpm: sim.rpm, gear: sim.gear, coolant: sim.coolant, oil: sim.oil,
             fuel: sim.fuel / 100, fuelL: sim.fuel / 100 * sim.tank, outside: sim.outside, range: 412, odometer: 48213,
-            clock: two(d.getHours()) + ':' + two(d.getMinutes()) };
+            clock: two(d.getHours()) + ':' + two(d.getMinutes()),
+            torque: sim.torque, power: sim.torque * sim.rpm / 9549, hp: sim.torque * sim.rpm / 9549 * 1.34102 };
     }
 
     /** The design without what equals the defaults: the file stays short and readable. */
@@ -240,6 +243,7 @@
     /* ---------- pieces ---------- */
     function describe(p) {
         if (p.type === 'map') return 'Map window';
+        if (p.type === 'shape') return 'Shape · ' + (p.kind || 'rect');
         if (p.type === 'text' && p.value === 'static') return 'Readout · "' + (p.text || '') + '"';
         return (TYPE_NAMES[p.type] || p.type) + ' · ' + (VALUE_NAMES[p.value] || p.value || '');
     }
@@ -257,7 +261,8 @@
             text: { type: 'text', value: 'static', text: 'TEXT', x: size[0] / 2, y: size[1] / 2, height: 60, cells: 4, align: 'center', tight: false },
             bar: { type: 'bar', value: 'fuel', x: size[0] / 2, y: size[1] / 2, w: 400, h: 16 },
             arc: { type: 'arc', value: 'fuel', x: size[0] / 2, y: size[1] / 2, radius: 200, width: 12, start: -60, sweep: 120 },
-            map: { type: 'map', x: size[0] / 2, y: size[1] / 2, w: 900, h: 520 } }[type];
+            map: { type: 'map', x: size[0] / 2, y: size[1] / 2, w: 900, h: 520 },
+            shape: { type: 'shape', kind: 'rect', x: size[0] / 2, y: size[1] / 2, w: 400, h: 200 } }[type];
         if (type === 'map') {
             if (raw.target === 'map') { note('A map window goes on a design for the whole cluster (Draws on)'); return; }
             const had = (raw.pieces || []).findIndex((q) => q.type === 'map');
@@ -365,7 +370,7 @@
             return h('label', { class: 'sim' }, [h('span', { text: label }), s]);
         };
         [slider('rpm', 'Engine speed', 0, 9000, 10), slider('kmh', 'Speed (true km/h)', 0, 330), slider('fuel', 'Fuel %', 0, 100),
-            slider('coolant', 'Coolant °C', 30, 140), slider('oil', 'Oil °C', 30, 160), slider('outside', 'Outside °C', -20, 45),
+            slider('coolant', 'Coolant °C', 30, 140), slider('oil', 'Oil °C', 30, 160), slider('outside', 'Outside °C', -20, 45), slider('torque', 'Torque Nm', 0, 800),
             choose('gear', 'Gear', [['P', 'P'], ['R', 'R'], ['N', 'N']].concat([1, 2, 3, 4, 5, 6, 7, 8].map((g) => ['D' + g, 'D' + g]))),
             choose('unit', 'Unit', [['kmh', 'km/h'], ['mph', 'mph']], true),
             choose('speedMax', 'Speedometer to', [[260, '260 km/h'], [330, '330 km/h'], [160, '160 mph'], [200, '200 mph']], true),
@@ -440,6 +445,7 @@
         $('#add-bar').addEventListener('click', () => addPiece('bar'));
         $('#add-arc').addEventListener('click', () => addPiece('arc'));
         $('#add-map').addEventListener('click', () => addPiece('map'));
+        $('#add-shape').addEventListener('click', () => addPiece('shape'));
         $('#up').addEventListener('click', () => movePiece(-1));
         $('#down').addEventListener('click', () => movePiece(1));
         $('#dup').addEventListener('click', duplicate);

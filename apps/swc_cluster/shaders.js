@@ -259,21 +259,49 @@ void main() {
     gl_FragColor = vec4(u_color.rgb * ink, ink);
 }`;
 
-    /* A horizontal bar with rounded ends: its track, filled to u_level (0..1). */
+    /* A bar: its track, filled to u_level (0..1). u_bar: (vertical: 1 fills from the bottom up, segments: 0 = one bar
+     * with rounded ends, gap px between segments). */
     const BAR = HEAD + `
 uniform float u_level;
 uniform vec4 u_color;
 uniform vec4 u_track;
 uniform vec2 u_size;
+uniform vec3 u_bar;
 varying vec2 v_uv;
 void main() {
     vec2 p = v_uv * u_size, h = u_size * 0.5;
-    float rad = min(h.x, h.y);
-    vec2 q = abs(p - h) - (h - vec2(rad));
-    float inside = clamp(0.5 - (length(max(q, 0.0)) - rad), 0.0, 1.0);
-    vec4 c = v_uv.x <= u_level ? u_color : u_track;
+    float along = u_bar.x > 0.5 ? 1.0 - v_uv.y : v_uv.x, len = u_bar.x > 0.5 ? u_size.y : u_size.x;
+    float inside;
+    if (u_bar.y > 0.5) {
+        float k = along * u_bar.y, edge = (0.5 - abs(fract(k) - 0.5)) * len / u_bar.y;
+        inside = clamp(edge - u_bar.z * 0.5 + 0.5, 0.0, 1.0);
+        along = (floor(k) + 0.5) / u_bar.y;
+    } else {
+        float rad = min(h.x, h.y);
+        vec2 q = abs(p - h) - (h - vec2(rad));
+        inside = clamp(0.5 - (length(max(q, 0.0)) - rad), 0.0, 1.0);
+    }
+    vec4 c = along <= u_level ? u_color : u_track;
     gl_FragColor = vec4(c.rgb * c.a * inside, c.a * inside);
 }`;
 
-    return { BACKGROUND, MAPWIN, ARC, DIAL, NEEDLE, CAP, TEXT, BAR, DEMO_MAP };
+    /* A shape: a rounded rect (u_shape.x 0, corners u_shape.y px) or a circle (1) filling the layer, u_fill inside, a
+     * border u_shape.z px wide in u_border along its edge. */
+    const SHAPE = HEAD + RRECT + `
+uniform vec2 u_size;
+uniform vec3 u_shape;
+uniform vec4 u_fill;
+uniform vec4 u_border;
+varying vec2 v_uv;
+void main() {
+    vec2 p = v_uv * u_size;
+    float d = u_shape.x > 0.5 ? length(p - u_size * 0.5) - min(u_size.x, u_size.y) * 0.5 : rrect(p, vec4(0.0, 0.0, u_size), u_shape.y);
+    float inside = clamp(0.5 - d, 0.0, 1.0);
+    float edge = u_shape.z > 0.0 ? clamp(u_shape.z - abs(d + u_shape.z * 0.5) + 0.5, 0.0, 1.0) * inside : 0.0;
+    vec4 c = vec4(u_fill.rgb * u_fill.a, u_fill.a) * inside;
+    c = vec4(u_border.rgb * u_border.a * edge, u_border.a * edge) + c * (1.0 - edge * u_border.a);
+    gl_FragColor = c;
+}`;
+
+    return { BACKGROUND, MAPWIN, ARC, DIAL, NEEDLE, CAP, TEXT, BAR, SHAPE, DEMO_MAP };
 }));

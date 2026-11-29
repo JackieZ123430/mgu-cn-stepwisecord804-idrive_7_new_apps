@@ -86,7 +86,15 @@ const T = require('../apps/swc_cluster/theme');
     check((await p.evaluate(() => window.SwcDesigner.raw.pieces.length)) === n0, 'one map window a design');
     await p.click('#add-arc');
     check((await p.evaluate(() => window.SwcDesigner.raw.pieces.slice(-1)[0].type)) === 'arc', 'add an arc');
-    if (process.argv[2]) await p.screenshot({ path: process.argv[2] });
+    await p.click('#add-shape');
+    check((await p.evaluate(() => window.SwcDesigner.raw.pieces.slice(-1)[0].type)) === 'shape', 'add a shape');
+    await p.selectOption('#template', 'sport');
+    if (await p.isVisible('#ask-yes')) await p.click('#ask-yes');
+    check((await p.evaluate(() => window.SwcDesigner.raw.pieces.length)) >= 30, 'start from Sport');
+    if (process.argv[2]) {          // a clean picture for the README: no export box or note left from the steps above
+        await p.evaluate(() => { document.getElementById('export').hidden = true; document.getElementById('note').textContent = ''; });
+        await p.screenshot({ path: process.argv[2] });
+    }
     check(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
     await b.close();
     console.log('\nall passed');

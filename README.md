@@ -6,7 +6,7 @@ Apps for the BMW iDrive 7 head unit (MGU), meant to be installed through the
 | App | Id | Status |
 |---|---|---|
 | [Flex Fuel](#flex-fuel) | `swc_flex` | ethanol content (E%) from a flex fuel kit, fill-up planner, history. Runs in the emulator; **not run on a car yet** |
-| [Cluster](#cluster) | `swc_cluster` | your own gauges on the instrument cluster, in designs you make with the [Cluster designer](#designs) (Cockpit, Classic, Track built in), with the phone's map from Maps on cluster in a map window; needles animated by the cluster and pointed ahead to keep up with the factory ones. Previewed on a computer; **not run on a car yet** |
+| [Cluster](#cluster) | `swc_cluster` | your own gauges on the instrument cluster, in designs you make with the [Cluster designer](#designs) (Sport, Cockpit, Classic, Track built in), with the phone's map from Maps on cluster in a map window; needles animated by the cluster and pointed ahead to keep up with the factory ones. Previewed on a computer; **not run on a car yet** |
 
 The app kit in `kit/` and the install scripts in `deploy/` are copied from
 [cauliflowermossgrape/idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps);
@@ -65,6 +65,8 @@ app is open.
 
 ## Cluster
 
+![The Sport design: a large rev counter with the speed and gear inside it, engine power and torque on the left, temperatures on the right](docs/cluster-sport.png)
+
 ![The Cockpit design with the phone's map between the dials](docs/cluster-cockpit.png)
 
 ![The Cockpit Map design: the map large, small dials in the corners](docs/cluster-cockpit-map.png)
@@ -74,7 +76,7 @@ app is open.
 | ![The Classic design](docs/cluster-swc_cluster.png) | ![The Track design](docs/cluster-track.png) |
 
 *Built-in designs on the instrument cluster (1920 × 720), drawn on a computer by `tools/cluster_preview.js`
-with the app's own shaders: Cockpit and Cockpit Map (top, with a made-up map where the phone's map shows),
+with the app's own shaders: Sport, Cockpit and Cockpit Map (top, with a made-up map where the phone's map shows),
 Classic and Track.
 The car's renderer may differ a little in colour.*
 
@@ -143,13 +145,14 @@ yet.
 page of yours; share it from its page), or open `docs/designer.html` from this repository in a browser. It runs
 the app's own theme code and shaders, so what it shows is what the cluster draws.
 
-- **Start from** a built-in design (Classic, Cockpit, Cockpit Map, Track, Centre Minimal) or a blank one.
+- **Start from** a built-in design (Sport, Classic, Cockpit, Cockpit Map, Track, Centre Minimal) or a blank one.
 - **Draws on** the whole cluster (over the factory gauges) or the map window only (1088 × 480 in the middle,
   the factory dials stay; the cluster needs the map view).
-- **Pieces:** dials (speed, engine speed, coolant, oil or fuel: scale, angles, colours, ticks, numbers, red zone,
+- **Pieces:** dials (speed, engine speed, coolant, oil, fuel, torque, power in kW or hp: scale, angles, colours, ticks, numbers, red zone,
   needle with glow and a start ring, cap), readouts (speed, engine speed, gear, unit, temperatures, outside
-  temperature, fuel, range, odometer, clock, or your own text), bars, arc gauges (one band or segments), and a
-  map window. Click a
+  temperature, fuel, range, odometer, clock, torque, power, or your own text), bars (across or upright, one
+  band or segments), arc gauges (one band or segments), shapes (panels and discs: fill, border, rounded
+  corners) and a map window. Click a
   piece to change it; drag to move, arrow keys nudge; later pieces draw on top.
 - **Cockpit** and **Cockpit Map** follow the conventions of a virtual cockpit's classic and map views: black
   scales, white numerals and thin red glowing needles; the rev counter on the left (gear in its centre), the
@@ -157,9 +160,14 @@ the app's own theme code and shaders, so what it shows is what the cluster draws
   outside temperature, time and mileage along the bottom; the phone's map between the dials, or large behind
   smaller dials. They are drawn by this app's own shaders and font: no carmaker's name, logo, typeface or
   artwork.
+- **Sport** follows the layout of a virtual cockpit's sport view: one large rev counter in the middle with the
+  speed and gear in an inner disc, engine power and torque dials in a panel on the left, oil, coolant and
+  outside temperatures on the right, upright segmented coolant and fuel gauges at the edges, and a strip along
+  the bottom. Power is worked out from the engine's torque (FES) and speed: P = T · n / 9549. Same rule: this
+  app's own shaders and font, no carmaker's name, badge, typeface or artwork.
 - **Pretend car:** sliders for the values, the unit and scales, *Map running* (a made-up map in the window),
   and a demo drive.
-- It tells you what it had to fix, and keeps you within cluster-render's limits (24 pieces, 60 layers).
+- It tells you what it had to fix, and keeps you within cluster-render's limits (40 pieces, 60 layers).
 
 **Putting a design on the car:** press **Copy** (or **Download .json**), then on GitHub open
 `apps/swc_cluster/themes/` on `main`, **Add file › Create new file**, name it `my-design.json` (letters,
@@ -229,7 +237,7 @@ designer tests need Playwright with Chromium (development only).
 | Coolant / oil temp | `vehicle.CDS` · `statusEngineTemperature` | × 1 − 48 °C |
 | Long. / lat. accel | `vehicle.CDS2` · `status{Longitudinal,Lateral}AccelerationMassCenter` | × 0.002 − 65 m/s² |
 | Gear | `vehicle.VehicleInformation` · `statusGearboxDrive` | R = 1, N/P = 2, 1st = 3 … |
-| Engine torque | `vehicle.FES` · `statusActualValueTorque2` | raw 4095 = invalid |
+| Engine torque | `drivingexcitement.FES` · `statusActualValueTorque2` | × 0.5 − 1023.5 Nm, raw 4095 = invalid |
 
 Interface names are prefixed `de.bmw.infotainment.` (Gear's is `de.bmw.infrastructure.`).
 There are many more (boost, steering angle, wheel speeds, pedals, TPMS, the battery).

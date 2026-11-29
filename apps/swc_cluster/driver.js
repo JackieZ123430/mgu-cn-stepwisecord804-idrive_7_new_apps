@@ -79,7 +79,7 @@ class Driver {
         this.now = o.now || Date.now;
         this.rpm = new Predictor({ tauMs: 80, maxDelta: 1500, deadband: 25 });
         this.kmh = new Predictor({ tauMs: 120, maxDelta: 20, deadband: 0.3 });
-        this.v = { gear: undefined, stage: undefined, coolant: null, oil: null, fuelL: null, outside: null, range: null, odometer: null };
+        this.v = { gear: undefined, stage: undefined, coolant: null, oil: null, fuelL: null, outside: null, range: null, odometer: null, torque: null };
         this.mapState = null;     // cluster-render's hosting event for the map: { state, reason }
         this.rates = { rpm: new Rate(this.now), speed: new Rate(this.now), sent: new Rate(this.now) };
         this.panic = false;
@@ -124,6 +124,10 @@ class Driver {
                 if (typeof m === 'number' && m >= 0 && m < 16777215) this.v.odometer = m;
             },
         }, { pollMs: 10000 });
+        // engine torque at the crankshaft: 0.5 Nm a bit, 0 Nm at 2047, 4095 = no value (kit car.js); power from it and the rpm
+        w('de.bmw.infotainment.drivingexcitement.FES', {
+            statusActualValueTorque2: (v) => { const r = v && v.actualValueTorqueCrankshaft; if (typeof r === 'number' && r < 4095) this.v.torque = r * 0.5 - 1023.5; },
+        });
         w('de.bmw.infrastructure.EnvironmentalInformation', {
             ExteriorTemperature: (v) => { const r = v && v.temperatureExterior; if (typeof r === 'number' && r !== 255) this.v.outside = r * 0.5 - 40; },
         });
@@ -205,8 +209,16 @@ class Driver {
             speed: this.kmh.value === null ? null : this.shown(this.kmh.value), rpm: this.rpm.value, gear,
             coolant: this.v.coolant, oil: this.v.oil, fuelL: this.v.fuelL, fuel: this.v.fuelL === null ? null : Math.min(1, this.v.fuelL / tank),
             outside: this.v.outside, range: this.v.range, odometer: this.v.odometer,
+            torque: this.v.torque, power: this.power(), hp: this.power() === null ? null : this.power() * 1.34102,
             clock: two(d.getHours()) + ':' + two(d.getMinutes()),        // the head unit's own time
         };
+    }
+
+    /** kW from the torque and the engine speed (none while the engine pulls nothing) */
+    power() {
+        const t = this.v.torque, n = this.rpm.value;
+        if (t === null || n === null) return null;
+        return t > 0 && n > 0 ? t * n / 9549 : 0;
     }
 
     _readouts() {

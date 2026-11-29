@@ -32,7 +32,7 @@
     const MAP_SIZE = [1088, 480];
     const KM_PER_MI = 1.609344;
     // how much of a glyph's cell a readout shows: digits close together; °, % and letters need more of it
-    const CROP = { speed: 0.72, rpm: 0.72, coolant: 0.85, oil: 0.85, outside: 0.85, fuel: 0.88, fuelL: 0.85, gear: 0.82, clock: 0.8, letters: 0.9 };
+    const CROP = { speed: 0.72, rpm: 0.72, torque: 0.72, power: 0.72, hp: 0.72, coolant: 0.85, oil: 0.85, outside: 0.85, fuel: 0.88, fuelL: 0.85, gear: 0.82, clock: 0.8, letters: 0.9 };
 
     function codeOf(ch) { const i = CHARS.indexOf(ch); return i < 0 ? 0 : i; }
 
@@ -55,6 +55,9 @@
         if (v === 'speed') { max = auto(p.max, env.speedMax || 260); major = auto(p.major, max >= 300 ? 30 : 20); }
         else if (v === 'rpm') { max = auto(p.max, env.tachMax || 8000); major = auto(p.major, 1000); }
         else if (v === 'fuel') { max = auto(p.max, 100); major = auto(p.major, 25); }
+        else if (v === 'torque') { max = auto(p.max, 800); major = auto(p.major, 100); }
+        else if (v === 'power') { max = auto(p.max, 450); major = auto(p.major, 50); }
+        else if (v === 'hp') { max = auto(p.max, 600); major = auto(p.major, 100); }
         else { max = auto(p.max, 150); major = auto(p.major, 50); }
         minor = auto(p.minor, v === 'rpm' ? (max <= 8000 ? major / 4 : major / 2) : major % 30 === 0 ? major / 3 : major / 2);
         div = auto(p.labelDiv, v === 'rpm' ? 1000 : 1);
@@ -70,7 +73,8 @@
 
     function caption(p, env, sc) {
         if (p.caption !== 'auto') return p.caption;
-        return { speed: env.unit === 'mph' ? 'mph' : 'km/h', rpm: sc.div === 1000 ? '×1000 rpm' : 'rpm', coolant: '°C', oil: 'OIL °C', fuel: 'FUEL %' }[p.value] || '';
+        return { speed: env.unit === 'mph' ? 'mph' : 'km/h', rpm: sc.div === 1000 ? '×1000 rpm' : 'rpm', coolant: '°C', oil: 'OIL °C', fuel: 'FUEL %',
+            torque: 'Nm', power: 'kW', hp: 'hp' }[p.value] || '';
     }
 
     function textSpec(cx, cy, h, cells, crop, color, z, role) {
@@ -85,7 +89,8 @@
     function gaugeRole(p, env) {
         const auto = (x, d) => (x === 'auto' ? d : x);
         const R0 = { fuel: [0, 1, 0.12, null], coolant: [50, 130, 70, 118], oil: [50, 150, null, 135],
-            rpm: [0, env.tachMax || 8000, null, env.redline || null], speed: [0, env.speedMax || 260, null, null] }[p.value];
+            rpm: [0, env.tachMax || 8000, null, env.redline || null], speed: [0, env.speedMax || 260, null, null],
+            torque: [0, 800, null, null], power: [0, 450, null, null], hp: [0, 600, null, null] }[p.value];
         return { bar: p.value, min: auto(p.min, R0[0]), max: auto(p.max, R0[1]), low: auto(p.low, R0[2]), high: auto(p.high, R0[3]),
             color: T.color(p.color), lowColor: T.color(p.lowColor), highColor: T.color(p.highColor) };
     }
@@ -160,8 +165,13 @@
                     { text: p.value, cells: p.cells, align: p.align, textValue: p.text }));
             } else if (p.type === 'bar') {
                 layers.push({ shader: 'BAR', klass: KLASS, z, x: Math.round(p.x - p.w / 2), y: Math.round(p.y - p.h / 2), w: p.w, h: p.h,
-                    uniforms: { u_level: [0], u_color: T.color(p.color), u_track: T.color(p.track), u_size: [p.w, p.h] },
+                    uniforms: { u_level: [0], u_color: T.color(p.color), u_track: T.color(p.track), u_size: [p.w, p.h],
+                        u_bar: [p.vertical ? 1 : 0, Math.round(p.segments), p.gap] },
                     role: gaugeRole(p, env) });
+            } else if (p.type === 'shape') {
+                const w = p.kind === 'circle' ? Math.min(p.w, p.h) : p.w, h = p.kind === 'circle' ? w : p.h;
+                layers.push({ shader: 'SHAPE', klass: KLASS, z, x: Math.round(p.x - w / 2), y: Math.round(p.y - h / 2), w, h,
+                    uniforms: { u_size: [w, h], u_shape: [p.kind === 'circle' ? 1 : 0, p.radius, p.borderWidth], u_fill: T.color(p.fill), u_border: T.color(p.border) } });
             } else if (p.type === 'arc') {
                 const S = Math.ceil(2 * (p.radius + p.width / 2) + 4);
                 layers.push({ shader: 'ARC', klass: KLASS, z, x: Math.round(p.x - S / 2), y: Math.round(p.y - S / 2), w: S, h: S,
@@ -211,6 +221,7 @@
                 break;
             }
             case 'clock': s = v.clock || '--:--'; break;
+            case 'torque': case 'power': case 'hp': s = n(v[role.text]) ? String(Math.round(v[role.text])) : '--'; break;
             default: s = '';
         }
         return codes(s, role.cells, role.align);
