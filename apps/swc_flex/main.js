@@ -28,9 +28,12 @@ const G = require('./kit/gauges');
 const { withAlpha } = require('./kit/canvas');
 const { ReadOnlyDiag } = require('./kit/readonly-diag');
 const { SOURCES: STANDARD, DME, EthanolReader, ramSource } = require('./ethanol');
-// bootmod3's RAM channel (bm3_ram.js), asked first when its address is set
-const RAM = (() => { try { return ramSource(require('./bm3_ram')); } catch (e) { return null; } })();
-const SOURCES = RAM ? [RAM].concat(STANDARD) : STANDARD;
+const BLK = require('./bm3_blocks');
+const { Bm3Finder, hex } = require('./bm3find');
+// bootmod3's RAM channel: its address set in bm3_ram.js, or found by bm3find.js (setRam()); asked first
+const SET_RAM = (() => { try { return ramSource(require('./bm3_ram')); } catch (e) { return null; } })();
+let RAM = SET_RAM;
+let SOURCES = RAM ? [RAM].concat(STANDARD) : STANDARD;
 const byKey = (key) => SOURCES.filter((s) => s.key === key)[0] || null;
 const { plan, unitOf, toUnit, toLitres } = require('./blend');
 const { History } = require('./history');
@@ -70,8 +73,13 @@ mgu.run({
         const pumpName = () => PUMP_NAMES[settings.get('pumpName')] || PUMP_NAMES.pump;
 
         /* ---------- the diagnostic link (reading only) and the reader ---------- */
-        // (the one memory read the link will send: bootmod3's channel, when its address is set)
-        const link = new ReadOnlyDiag(ctx.signals, log, RAM ? { memory: [{ target: DME, address: RAM.address, size: RAM.size }] } : undefined);
+        // the memory the link may read, all of it bootmod3's: its marker, the control blocks of the builds known
+        // (bm3_blocks.js: the finder looks for E% in them, and a place found there is read from them), and the
+        // channel's address when set by hand in bm3_ram.js. Nothing else, and never more than 64 bytes a read.
+        const memory = [{ target: DME, from: BLK.MARKER, length: 0xFF, piece: 0x40 }]
+            .concat(BLK.BLOCKS.map((b) => ({ target: DME, from: b.base, length: BLK.BLOCK_SIZE, piece: 0x40 })));
+        if (SET_RAM) memory.push({ target: DME, address: SET_RAM.address, size: SET_RAM.size });
+        const link = new ReadOnlyDiag(ctx.signals, log, { memory });
         link.init().then(() => log.info('diagnostic link ready'), (e) => log.warn('diagnostic link: ' + e));
         const READ_MS = 1500;
         // (a link that never answers, e.g. one still starting, counts as no answer after 3 x its timeout)
@@ -85,6 +93,33 @@ mgu.run({
         const sourceSet = () => { const s = settings.get('source'); return s === 'manual' || byKey(s) ? s : 'auto'; };
         // (by hand: the DME is still asked, as Auto, so the Source page shows what it says)
         const reader = new EthanolReader(read, { prefer: () => (sourceSet() === 'manual' ? 'auto' : sourceSet()), sources: SOURCES });
+
+        /* ---------- finding E% in bootmod3's memory (bm3find.js): from the value set by hand, right after it's set ---------- */
+        const finder = new Bm3Finder((s) => read({ sid: 0x23, data: s.data, ram: true }), { file: path.join(ctx.dataDir, 'bm3find.json'), log }).load();
+        function setRam(found) {
+            const src = ramSource({ address: hex(found.address), type: found.type, exact: true });
+            if (!src) return;
+            RAM = src; SOURCES = [RAM].concat(STANDARD);
+            reader.sources = SOURCES; reader.reprobe();
+        }
+        if (!SET_RAM && finder.status().found) setRam(finder.status().found);
+        let findTimer = null;
+        /** a scan soon after the value set by hand changed (the driver has just read the gauge) */
+        function findSoon() {
+            if (SET_RAM || finder.status().found || settings.get('source') !== 'manual') return;
+            if (findTimer) clearTimeout(findTimer);
+            findTimer = setTimeout(async () => {
+                findTimer = null;
+                if (panic || demo() || !link.available) return;
+                const st = await finder.scan(num('manualE', 10));
+                if (st.found) {
+                    setRam(st.found);
+                    settings.set('source', 'auto');          // found: read automatically from now on
+                    log.info('E% found in bootmod3\'s memory at ' + hex(st.found.address) + ': reading it');
+                }
+                redraw();
+            }, 15000);
+        }
 
         const history = new History(path.join(ctx.dataDir, 'ethanol-history.json'), { log }).load();
         const learner = new TankLearner(path.join(ctx.dataDir, 'tank.json'), { log }).load();
@@ -158,6 +193,7 @@ mgu.run({
         if (ui.onVisible) ui.onVisible((name, visible) => { if (name === 'MAIN') show(visible); });
         settings.onChange((k) => {
             if (k === 'source') reader.reprobe();
+            if (k === 'manualE' || k === 'source') findSoon();
             if (k === 'interval' && timer) { clearTimeout(timer); timer = setTimeout(tick, 0); }
             redraw();
         });
@@ -332,10 +368,9 @@ mgu.run({
             cv.text('Using: ' + (manual() ? 'your setting, by hand' : using) + '  ·  setting: ' + setText, 48, G.TOP + 108, 20, t.dim);
             G.button(cv, t, 1300, G.TOP + 52, 252, 56, 'Check again', () => { reader.reprobe(); link.wake(DME); if (timer) clearTimeout(timer); timer = setTimeout(tick, 0); return render(); }, { key: 'probe' });
 
-            if (!RAM) cv.text('bootmod3 RAM channel: no address set (apps/swc_flex/bm3_ram.js)', 48, G.TOP + 130, 18, t.dim, { literal: true });
-            const step = SOURCES.length > 2 ? 96 : 120;
+            const step = 96;
             SOURCES.forEach((s, i) => {
-                const y = G.TOP + (SOURCES.length > 2 ? 140 : 160) + i * step, res = reader.results[s.key];
+                const y = G.TOP + 140 + i * step, res = reader.results[s.key];
                 cv.fillRect(48, y - 18, 1504, 1, withAlpha(t.tick, 0.3));
                 cv.text(s.label, 48, y + 14, 26, t.text, { font: 'bold' });
                 const req = (s.sid < 16 ? '0' : '') + s.sid.toString(16).toUpperCase() + ' ' + s.data.map((b) => (b < 16 ? '0' : '') + b.toString(16).toUpperCase()).join(' ');
@@ -363,6 +398,23 @@ mgu.run({
                         sup && sup.state === 'ok' && sup.pid52 ? t.text : t.dim, { literal: true });
                 }
             });
+            if (!RAM) {
+                // finding E% in bootmod3's memory
+                const y = G.TOP + 140 + SOURCES.length * step + 6, st = finder.status();
+                cv.fillRect(48, y - 18, 1504, 1, withAlpha(t.tick, 0.3));
+                cv.text('Find E% in bootmod3\'s memory', 48, y + 14, 26, t.text, { font: 'bold' });
+                const head = st.state === 'error' ? st.why : st.state === 'not yet' ? (settings.get('source') === 'manual'
+                    ? 'set By hand to your flex gauge now (- then + if it already is): a look 15 s later' : 'set Read E% from to By hand, then to what your flex gauge shows')
+                    : st.state === 'none' ? 'no place matched every value: Start again, or set bm3_ram.js'
+                    : st.state === 'one' ? 'one place left: confirmed by your next fill-up\'s value'
+                    : st.count + ' places match: your next fill-up\'s value narrows them';
+                cv.text(head, 1552, y + 14, 22, st.state === 'error' || st.state === 'none' ? t.warn : t.dim, { align: 'right', font: 'bold' });
+                const where = (st.rom ? 'bootmod3 build ' + st.rom : 'build not read yet') + (st.base !== null && st.base !== undefined ? '  ·  block ' + hex(st.base) : '')
+                    + (st.scans ? '  ·  ' + st.scans + ' looks, E' + Math.round(st.span) + ' apart' : '')
+                    + (st.sample.length ? '  ·  e.g. ' + st.sample.slice(0, 3).map((c) => hex(c.address) + ' ' + c.type + ' ' + c.value + '%').join(', ') : '');
+                cv.text(where, 48, y + 46, 17, t.dim, { literal: true });
+                if (st.scans || st.state === 'error') G.button(cv, t, 1352, y + 30, 200, 40, 'Start again', () => { finder.forget(); return render(); }, { key: 'find-forget', confirm: true });
+            }
             cv.text('Reading only, nothing is written. Ignition on: the DME doesn\'t answer while the car sleeps. Close the app while flashing the DME.', 48, p.y + p.h - 20, 18, t.dim);
         }
 

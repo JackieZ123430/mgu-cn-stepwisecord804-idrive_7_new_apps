@@ -62,22 +62,32 @@ button is held. Version 0.6 read the engine speed the car sends to the head unit
 it stays the real engine speed. bootmod3 moves only the needle the instrument cluster draws, and no other
 engine-speed value reaches the head unit. So it can't be read that way.
 
-**The bootmod3 RAM channel (ready, needs the address).** bootmod3 keeps E% in its *Flex Ethanol %* RAM
-channel. Its address isn't public (bootmod3 keeps its CustomROM symbol tables to itself) and moves with
-the DME's software version and bootmod3 updates. Once bootmod3 gives you the address for your car:
+**Finding E% in bootmod3's memory.** bootmod3 keeps E% in its own memory, at an address it doesn't publish.
+Apps that switch bootmod3 maps (Live Adjustments, from *BM3 Live* by ezl0l) know where its **control block**
+is for each bootmod3 build. They read bootmod3's marker (`0x807FFE50`) to learn the build, and the map
+switch sits at the block's start + 6 (`apps/swc_flex/bm3_blocks.js`, from their MIT-licensed table). Flex
+Fuel looks for E% in that block, **only reading**:
 
-1. On GitHub, edit `apps/swc_flex/bm3_ram.js` on `main`: set `address: '0x…'`, leaving `type: null` for
-   now. Then update Flex Fuel in the MGU Store.
-2. The Source page then reads that address (one memory read, `23 14 <address> 04`) and shows every way
-   its bytes could be a percentage ("could be: u8_255 9.8% · u16_100 9.8% …").
-3. Set `type` in `bm3_ram.js` to the one that matches your flex gauge, and update again. *Auto* uses the
-   channel first.
+1. Set **Read E% from › By hand**, then set it to what your flex gauge shows **now**. If it already does,
+   press − then +.
+2. 15 s later the app reads bootmod3's marker and its block, 1 KB in reads of at most 64 bytes. Every place
+   that reads like your gauge value, stored in any of the usual ways, is a candidate. The Source page shows
+   how many.
+3. After your **next fill-up**, set the new value from the gauge. Only places that followed the change are
+   kept. When one place is left, after values at least 3 % apart, that's it: the app switches to *Auto* and
+   reads that one address from then on (kept across restarts). **Start again** on the Source page forgets
+   it all.
 
-The read-only link allows exactly that one read (`kit/readonly-diag.js` `opts.memory`): no other address,
-size or unit, and no other write or session. If the DME refuses it ("refused: …" on the Source page), it
-doesn't take memory reads from the head unit, and this can't work. Ask bootmod3 support for the address,
-or better, ask them to write E% into the DME's standard ethanol value (`550D` / OBD-II PID 52). Then *Auto*
-reads it with no change at all.
+The read-only link allows only bootmod3's marker and the known control blocks
+(`kit/readonly-diag.js` `opts.memory`): no other memory, no writes, no sessions. It can fail: the DME may
+refuse memory reads from the head unit, your bootmod3 build may not be in the table, or E% may not be kept
+in that block. The Source page says which.
+
+**Or set the address yourself.** If bootmod3 gives you the address of its *Flex Ethanol %* channel, set it
+in `apps/swc_flex/bm3_ram.js` (`address: '0x…'`, `type: null`) on GitHub and update the app. The Source page
+then shows every way its bytes could be a percentage; set `type` to the one that matches your gauge. Better
+still, bootmod3 could write E% into the DME's standard ethanol value (`550D` / OBD-II PID 52): *Auto* reads
+that with no change at all.
 
 **Not possible: the sensor's own CAN frame.** The kit's ethanol analyser sends E% on CAN (ID `0x0EC`, or
 `0x0ED`, byte 0 = %) to the DME. The head unit isn't on that bus: it gets only the signals BMW's gateway

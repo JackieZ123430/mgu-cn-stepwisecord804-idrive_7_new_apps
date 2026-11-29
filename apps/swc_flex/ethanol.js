@@ -66,7 +66,8 @@ function ramSource(config) {
     const a = typeof c.address === 'string' ? parseInt(c.address, 16) : c.address;
     if (!(Number.isInteger(a) && a >= 0 && a <= 0xFFFFFFFF)) return null;
     const type = TYPES[c.type] ? c.type : null;
-    const size = Math.max(4, type ? TYPES[type].size : 4);          // 4: every candidate can be shown
+    // 4 bytes, so every candidate can be shown; c.exact: just the type's own bytes (a place the finder found)
+    const size = c.exact && type ? TYPES[type].size : Math.max(4, type ? TYPES[type].size : 4);
     return { key: 'RAM', label: 'bootmod3 RAM channel at 0x' + (a >>> 0).toString(16).toUpperCase(), short: 'BM3 RAM', sid: 0x23,
         data: [0x14, (a >>> 24) & 0xFF, (a >>> 16) & 0xFF, (a >>> 8) & 0xFF, a & 0xFF, size], address: a, size, type, ram: true };
 }

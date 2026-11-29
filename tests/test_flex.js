@@ -10,6 +10,8 @@ const path = require('path');
 const APP = path.join(__dirname, '..', 'apps', 'swc_flex');
 const { SOURCES, decode, decodeSupport, EthanolReader, byKey, ramSource, candidates } = require(path.join(APP, 'ethanol'));
 const RO = require(path.join(__dirname, '..', 'kit', 'runtime', 'readonly-diag'));
+const { Bm3Finder, markerRom } = require(path.join(APP, 'bm3find'));
+const BLK = require(path.join(APP, 'bm3_blocks'));
 const { plan, unitOf, toUnit, toLitres } = require(path.join(APP, 'blend'));
 const { History, MAX_GAP } = require(path.join(APP, 'history'));
 const { TankLearner, HOLD_MS } = require(path.join(APP, 'tank'));
@@ -168,6 +170,19 @@ test('read-only link: 23 only for the exact memory reads listed when it was made
     RO.check(0x12, 0x22, [0x55, 0x0D], false, mem);                                              // reads stay as they were
     eq(Object.isFrozen(mem) && Object.isFrozen(mem[0]), true, 'fixed once made');
 });
+test('read-only link: a listed range, read in pieces no bigger than its own', () => {
+    const mem = RO.memoryRequests([{ target: 0x12, from: 0x50038000, length: 0x400, piece: 0x40 }]);
+    const req = (a, n) => [0x14, (a >>> 24) & 0xFF, (a >>> 16) & 0xFF, (a >>> 8) & 0xFF, a & 0xFF, n];
+    const throws = (f, msg) => { let ok = false; try { f(); } catch (e) { ok = /read-only/.test(e.message); } if (!ok) throw new Error(msg); };
+    RO.check(0x12, 0x23, req(0x50038000, 0x40), false, mem);
+    RO.check(0x12, 0x23, req(0x500383C0, 0x40), false, mem);
+    throws(() => RO.check(0x12, 0x23, req(0x500383C1, 0x40), false, mem), 'past its end');
+    throws(() => RO.check(0x12, 0x23, req(0x50037FFF, 1), false, mem), 'before it');
+    throws(() => RO.check(0x12, 0x23, req(0x50038000, 0x41), false, mem), 'a bigger piece');
+    throws(() => RO.check(0x12, 0x23, [0x24, 0x50, 0x03, 0x80, 0x00, 0, 4], false, mem), 'another address format');
+    throws(() => RO.memoryRequests([{ target: 0x12, from: 0, length: 0x2000, piece: 0x40 }]), 'at most 4 KB');
+    throws(() => RO.memoryRequests([{ target: 0x12, from: 0, length: 0x100, piece: 0x80 }]), 'pieces of at most 64');
+});
 test('RAM channel: the source from bm3_ram.js; 23 14 <address> <size> -> 63 <bytes>, decoded as its type', () => {
     eq(ramSource({ address: null }), null, 'no address: no source');
     eq(ramSource({ address: 'nonsense' }), null);
@@ -192,6 +207,60 @@ test('reader: with a RAM channel, Auto uses it first when it reads above 0 %', a
     eq(r.current().value, 9.8);
     await r.poll();
     eq(asked.RAM, 2, 'then read alone');
+});
+/** A fake DME memory: the marker and a bootmod3 block (at 0x60038000) with the ethanol value at +0x1A2 (u8 x 100/255),
+ * answering 23 reads; maxPiece: longer reads are refused (NRC 0x10). */
+function fakeMemory(opts) {
+    const o = opts || {}, mem = new Map();
+    const marker = Buffer.alloc(255, 0);
+    Buffer.from('BM3_').copy(marker, 0); Buffer.from('~|~').copy(marker, 68); Buffer.from('______#R4C9H5V02OKLX0\0', 'latin1').copy(marker, 71);
+    for (let i = 0; i < 255; i++) mem.set(BLK.MARKER + i, marker[i]);
+    const base = 0x60038000;
+    for (let i = 0; i < BLK.BLOCK_SIZE; i++) mem.set(base + i, (i * 37 + 11) % 7 === 0 ? 10 : 0);   // some bytes that read "10" anyway
+    const setE = (e) => mem.set(base + 0x1A2, Math.round(e * 255 / 100));
+    setE(o.e || 9.8);
+    const reads = [];
+    const read = (s) => {
+        const d = s.data, a = ((d[1] << 24) | (d[2] << 16) | (d[3] << 8) | d[4]) >>> 0, n = d[5];
+        reads.push(n);
+        if (o.maxPiece && n > o.maxPiece) return Promise.resolve([0x7F, 0x23, 0x10]);
+        const out = [0x63];
+        for (let i = 0; i < n; i++) out.push(mem.has(a + i) ? mem.get(a + i) : 0);
+        return Promise.resolve(out);
+    };
+    return { read, setE, reads, base };
+}
+test('bm3find: the build from the marker; the block scanned; a fill-up later narrows it to one place, then it is used', async () => {
+    eq(markerRom(Buffer.concat([Buffer.from('BM3_'), Buffer.alloc(64), Buffer.from('~|~___#R4C9H5V02OKLX0\0', 'latin1')])), 'R4C9H5V02OKLX0');
+    const fs = memFs(), m = fakeMemory({ e: 9.8 });
+    const f = new Bm3Finder(m.read, { fs, file: '/d/f.json', now: () => 0 });
+    let st = await f.scan(10);
+    eq([st.state, st.rom, st.base], ['many', 'R4C9H5V02OKLX0', 0x60038000]);
+    ok(st.count > 5, st.count + ' places read like E10 at first');
+    st = await f.scan(10);
+    eq(st.state, 'many', 'the same gauge value again narrows nothing');
+    m.setE(31);                                      // a fill-up: the driver sets the new value from the gauge
+    st = await f.scan(31);
+    eq([st.state, st.found], ['found', { address: 0x600381A2, type: 'u8_255' }]);
+    eq(new Bm3Finder(m.read, { fs, file: '/d/f.json' }).load().status().found.address, 0x600381A2, 'kept');
+});
+test('bm3find: one candidate without a change in the gauge value isn\'t taken yet; long reads refused: shorter pieces', async () => {
+    const m = fakeMemory({ e: 9.8, maxPiece: 0x10 });
+    const f = new Bm3Finder(m.read, { fs: memFs(), file: '/x' });
+    f.s.candidates = ['418:u8_255']; f.s.lo = 10; f.s.hi = 10; f.s.base = m.base; f.s.rom = 'R4C9H5V02';
+    const st = await f.scan(10);
+    eq([st.state, st.found], ['one', null], 'confirmed only across a fill-up');
+    ok(m.reads.every((n) => n <= 0x40) && m.reads.some((n) => n === 0x10), 'fell back to 16-byte reads');
+});
+test('bm3find: no marker, an unknown build, a DME that refuses: said, nothing found', async () => {
+    let st = await new Bm3Finder((s) => Promise.resolve([0x63].concat(new Array(s.data[5]).fill(0))), { fs: memFs(), file: '/x' }).scan(10);
+    eq(st.state, 'error'); ok(/no bootmod3 marker/.test(st.why), st.why);
+    const unknown = (s) => { const n = s.data[5]; const b = Buffer.alloc(255); Buffer.from('BM3_').copy(b); Buffer.from('~|~_#Z9Z9Z9Z9Z_\0', 'latin1').copy(b, 68);
+        const a = ((s.data[1] << 24) | (s.data[2] << 16) | (s.data[3] << 8) | s.data[4]) >>> 0, at = a - BLK.MARKER; return Promise.resolve([0x63].concat(Array.from(b.slice(at, at + n)))); };
+    st = await new Bm3Finder(unknown, { fs: memFs(), file: '/x' }).scan(10);
+    ok(/isn't known yet/.test(st.why), st.why);
+    st = await new Bm3Finder(() => Promise.resolve([0x7F, 0x23, 0x31]), { fs: memFs(), file: '/x' }).scan(10);
+    ok(/refuses memory reads/.test(st.why), st.why);
 });
 test('plan: reaches the target (60 l tank, 24 l at E49 -> E30 with E85 and E10)', () => {
     const p = plan({ tank: 60, nowL: 24, nowE: 49, target: 30, e85: 85, pump: 10 });

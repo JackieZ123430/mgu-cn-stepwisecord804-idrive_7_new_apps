@@ -7,6 +7,7 @@ Local changes:
   repository's LICENSE and LICENSE.MIT are copied into every app package (the kit's MIT notice travels with
   the kit runtime the package contains).
 - kit/runtime/pack.js: names(), every file's name in a pack or its folder (Cluster lists its themes with it).
-- kit/runtime/readonly-diag.js: opts.memory, a list of exact ReadMemoryByAddress (23 14 <address> <size>)
-  requests fixed when the link is made (at most 4, each 1-8 bytes, to one unit); check() allows 23 only for
-  those. Without the list nothing changes. (Flex Fuel reads bootmod3's ethanol RAM channel with it.)
+- kit/runtime/readonly-diag.js: opts.memory, the memory ReadMemoryByAddress (23 14 <address> <size>) may read,
+  fixed when the link is made: at most 12 entries, each to one unit, an exact read (1-8 bytes) or a range (at
+  most 4 KB, read at most 64 bytes at a time); check() allows 23 only inside those. Without the list nothing
+  changes. (Flex Fuel reads bootmod3's marker, its control block and its ethanol RAM channel with it.)
