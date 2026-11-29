@@ -160,14 +160,17 @@ the app's own theme code and shaders, so what it shows is what the cluster draws
   outside temperature, time and mileage along the bottom; the phone's map between the dials, or large behind
   smaller dials. They are drawn by this app's own shaders and font: no carmaker's name, logo, typeface or
   artwork.
-- **Sport** follows the layout of a virtual cockpit's sport view: one large rev counter in the middle with the
-  speed and gear in an inner disc, engine power and torque dials in a panel on the left, oil, coolant and
-  outside temperatures on the right, upright segmented coolant and fuel gauges at the edges, and a strip along
-  the bottom. Power is worked out from the engine's torque (FES) and speed: P = T · n / 9549. Same rule: this
+- **Sport** follows the layout of a virtual cockpit's sport view: one large rev counter in the middle (1 at the
+  left, numerals in the ring, a red block behind the last ones, a red needle from the inner disc to the rim) with
+  the speed and gear in the disc; an *Engine data* panel with power and torque ring gauges on the left; a
+  *Vehicle data* panel on the right with oil, coolant, fuel and range around the middle (the car sends no tyre
+  pressures the app can read); segmented coolant (50–130 °C) and fuel (R–1/1) gauges at the edges; odometer and
+  range along the top; oil and coolant bars, the time and outside temperature along the bottom. Set *Rev counter
+  up to* 10000 for a scale to 10. Power is worked out from the engine's torque (FES) and speed: P = T · n / 9549. Same rule: this
   app's own shaders and font, no carmaker's name, badge, typeface or artwork.
 - **Pretend car:** sliders for the values, the unit and scales, *Map running* (a made-up map in the window),
   and a demo drive.
-- It tells you what it had to fix, and keeps you within cluster-render's limits (40 pieces, 60 layers).
+- It tells you what it had to fix, and keeps you within cluster-render's limits (60 pieces, 60 layers).
 
 **Putting a design on the car:** press **Copy** (or **Download .json**), then on GitHub open
 `apps/swc_cluster/themes/` on `main`, **Add file › Create new file**, name it `my-design.json` (letters,

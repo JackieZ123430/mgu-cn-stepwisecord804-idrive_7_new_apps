@@ -164,7 +164,7 @@ class Driver {
         const unit = this.get('unit', 'kmh') === 'mph' ? 'mph' : 'kmh';
         const want = Number(unit === 'mph' ? this.get('speedMaxMph', 160) : this.get('speedMaxKmh', 260));
         const speedMax = SPEED_MAX[unit].indexOf(want) >= 0 ? want : SPEED_MAX[unit][0];
-        const tachMax = [6000, 7000, 8000, 9000].indexOf(Number(this.get('tachMax', 8000))) >= 0 ? Number(this.get('tachMax', 8000)) : 8000;
+        const tachMax = [6000, 7000, 8000, 9000, 10000].indexOf(Number(this.get('tachMax', 8000))) >= 0 ? Number(this.get('tachMax', 8000)) : 8000;
         const redline = Number(this.get('redline', 7000)) || null;
         return { unit, speedMax, tachMax, redline: redline && redline < tachMax ? redline : null, tankSize: Number(this.get('tankSize', 60)) || 60 };
     }

@@ -369,13 +369,13 @@
             s.addEventListener('change', () => { sim[key] = isNaN(Number(s.value)) ? s.value : Number(s.value); if (rebuild) changed(false); else redraw(); });
             return h('label', { class: 'sim' }, [h('span', { text: label }), s]);
         };
-        [slider('rpm', 'Engine speed', 0, 9000, 10), slider('kmh', 'Speed (true km/h)', 0, 330), slider('fuel', 'Fuel %', 0, 100),
+        [slider('rpm', 'Engine speed', 0, 10000, 10), slider('kmh', 'Speed (true km/h)', 0, 330), slider('fuel', 'Fuel %', 0, 100),
             slider('coolant', 'Coolant °C', 30, 140), slider('oil', 'Oil °C', 30, 160), slider('outside', 'Outside °C', -20, 45), slider('torque', 'Torque Nm', 0, 800),
             choose('gear', 'Gear', [['P', 'P'], ['R', 'R'], ['N', 'N']].concat([1, 2, 3, 4, 5, 6, 7, 8].map((g) => ['D' + g, 'D' + g]))),
             choose('unit', 'Unit', [['kmh', 'km/h'], ['mph', 'mph']], true),
             choose('speedMax', 'Speedometer to', [[260, '260 km/h'], [330, '330 km/h'], [160, '160 mph'], [200, '200 mph']], true),
-            choose('tachMax', 'Rev counter to', [[6000, '6000'], [7000, '7000'], [8000, '8000'], [9000, '9000']], true),
-            choose('redline', 'Red from', [[0, 'none'], [5000, '5000'], [5500, '5500'], [6000, '6000'], [6500, '6500'], [7000, '7000'], [7200, '7200'], [7500, '7500'], [8000, '8000']], true),
+            choose('tachMax', 'Rev counter to', [[6000, '6000'], [7000, '7000'], [8000, '8000'], [9000, '9000'], [10000, '10000']], true),
+            choose('redline', 'Red from', [[0, 'none'], [5000, '5000'], [5500, '5500'], [6000, '6000'], [6500, '6500'], [7000, '7000'], [7200, '7200'], [7500, '7500'], [8000, '8000'], [8500, '8500'], [9000, '9000']], true),
         ].forEach((e) => box.appendChild(e));
         const map = h('input', { type: 'checkbox', id: 'sim-map', checked: sim.map });
         map.addEventListener('change', () => { sim.map = map.checked; redraw(); });

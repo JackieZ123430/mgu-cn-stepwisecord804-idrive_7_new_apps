@@ -136,11 +136,12 @@ test('theme: bad input is fixed, never thrown: colours, unknown pieces and field
     eq(T.normalize('nope').problems.length > 0, true);
     eq(T.color('#ff800080'), [1, 128 / 255, 0, 0.502]);
 });
-test('theme: at most 40 pieces and 60 layers (cluster-render takes 64 a client)', () => {
+test('theme: at most 60 pieces and 60 layers (cluster-render takes 64 a client)', () => {
     const many = { pieces: [] };
-    for (let i = 0; i < 50; i++) many.pieces.push({ type: 'text', value: 'speed' });
+    for (let i = 0; i < 70; i++) many.pieces.push({ type: 'text', value: 'speed' });
     const r = T.normalize(many);
-    eq(r.theme.pieces.length, T.MAX_PIECES);
+    eq(r.theme.pieces.length, Math.min(T.MAX_PIECES, T.MAX_LAYERS - 1), 'the background is a layer too');
+    ok(r.problems.length > 0, 'says what was left out');
     const dials = { pieces: [] };
     for (let i = 0; i < 20; i++) dials.pieces.push({ type: 'dial', value: 'rpm' });
     const d = T.normalize(dials);

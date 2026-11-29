@@ -34,7 +34,7 @@
         bar: GAUGE,
         arc: GAUGE,
     };
-    const MAX_PIECES = 40, MAX_LAYERS = 60;       // cluster-render: 64 effect layers a client
+    const MAX_PIECES = 60, MAX_LAYERS = 60;       // cluster-render: 64 effect layers a client
 
     /* Each field: [default, kind, a, b]: kind 'n' number a..b, 'c' colour, 'e' one of a, 's' text up to a chars,
      * 'b' true/false, 'v' a number a..b or the word 'auto' */
