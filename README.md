@@ -57,6 +57,17 @@ exactly as BMW defines it (one byte, × 100/255), so the DME itself says 0: the 
 reading in its own memory, which BM3's app logs. That memory can't be read this way (reading only, no
 memory access).
 
+**The rev counter at key-on (bootmod3).** bootmod3's documentation lists *bootmod3 Flex Ethanol %*
+only as a RAM channel for datalogging (CustomROM), never as a standard identifier. Its flex fuel shows E%
+on the tachometer needle (50 % = 5,000 rpm). The needle is drawn from the engine speed the car sends,
+and the head unit receives that too. So the app starts with the head unit (`autostart`), watching only the
+car's engine state and engine speed, with no diagnostic requests. When the engine is **off** and the needle
+holds above 0 for 1.5 s, that speed ÷ 100 is the E%. Switch the ignition on without starting, let the
+needle settle, then start. *Auto* uses this whenever the DME answers 0 %, and keeps the last value across
+restarts. It never reads with the engine running, so a 700 rpm idle can't count as E7. This follows
+bootmod3's description and **hasn't been checked on a car yet**: the Source page shows what the rev
+counter showed.
+
 When every source answers 0 %, the Ethanol page asks whether your flex gauge shows more, and offers
 **Set by hand**. **Read E% from › By hand** is the same choice in Settings. You then set E% to what
 your gauge shows: with − and + on the page, or in Settings. The fill-up planner and the history use

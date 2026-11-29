@@ -12,6 +12,7 @@ const { SOURCES, decode, decodeSupport, EthanolReader, byKey } = require(path.jo
 const { plan, unitOf, toUnit, toLitres } = require(path.join(APP, 'blend'));
 const { History, MAX_GAP } = require(path.join(APP, 'history'));
 const { TankLearner, HOLD_MS } = require(path.join(APP, 'tank'));
+const { TachReader } = require(path.join(APP, 'tach'));
 
 let failures = 0;
 const tests = [];
@@ -151,6 +152,43 @@ test('reader: the probe also asks whether the DME lists PID 52; polls don\'t', a
 });
 
 /* ---------- fill-up ---------- */
+function memFs() {
+    const files = {};
+    return { files, readFileSync: (f) => { if (!(f in files)) throw new Error('ENOENT'); return files[f]; }, writeFileSync: (f, d) => { files[f] = d; } };
+}
+test('tach: engine off, the needle held at 980 rpm for 1.5 s -> E9.8 (bootmod3 at key-on)', () => {
+    let t = 0;
+    const fs = memFs(), r = new TachReader('/d/tach.json', { fs, now: () => t });
+    r.engine('MOTOR_AUS');
+    r.rpm(0); t = 300; r.rpm(500); t = 600; r.rpm(980);                 // the needle rising
+    t = 1600; eq(r.rpm(985), false, 'not held long enough');
+    t = 2200; eq(r.rpm(975), true);
+    eq(r.current().value, 9.8);
+    eq(JSON.parse(fs.files['/d/tach.json']).value, 9.8, 'kept');
+    eq(new TachReader('/d/tach.json', { fs }).load().current().value, 9.8, 'after a restart');
+});
+test('tach: never with the engine running or its state unknown (a 700 rpm idle isn\'t E7)', () => {
+    let t = 0;
+    const r = new TachReader('/x', { fs: memFs(), now: () => t });
+    for (; t < 5000; t += 500) r.rpm(700);
+    eq(r.current(), null, 'state unknown');
+    r.engine('MOTOR_LAEUFT');
+    for (; t < 10000; t += 500) r.rpm(700);
+    eq([r.current(), r.seen], [null, 'engine running']);
+    r.engine(2);
+    eq(r.current(), null, 'enums as numbers too');
+});
+test('tach: a needle that keeps moving or drops to 0 gives nothing; engine started resets', () => {
+    let t = 0;
+    const r = new TachReader('/x', { fs: memFs(), now: () => t });
+    r.engine(0);
+    [400, 900, 1500, 2600, 3400, 4100].forEach((v) => { r.rpm(v); t += 500; });
+    eq(r.current(), null, 'a sweep');
+    r.rpm(0); t += 2000; r.rpm(0);
+    eq([r.current(), r.seen], [null, 'engine off, needle at rest']);
+    r.rpm(3000); t += 1000; r.engine('MOTOR_STARTET'); t += 1000;
+    eq(r.rpm(3000), false, 'starting: not engine off');
+});
 test('plan: reaches the target (60 l tank, 24 l at E49 -> E30 with E85 and E10)', () => {
     const p = plan({ tank: 60, nowL: 24, nowE: 49, target: 30, e85: 85, pump: 10 });
     eq([p.room, p.e85L, p.pumpL, p.result, p.reachable], [36, 3.5, 32.5, 30, true]);

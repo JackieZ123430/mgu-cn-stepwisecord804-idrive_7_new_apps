@@ -2,11 +2,12 @@
   "id": "swc_flex",
   "title": "Flex Fuel",
   "description": "The ethanol content of your fuel (E%) live from the engine unit (MHD, bootmod3 or any flex fuel kit that feeds the DME), how much E85 and pump fuel to fill for a target blend (litres or gallons), and its history. Read only",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "vendor": "custom",
   "license": "GPL-3.0-or-later",
   "loggingId": "OAN2",
   "iconGlyph": "E%",
+  "autostart": true,
   "mguHmi": ["ID7"],
   "requires": { "idrive7-renderd": "2.1.7" },
   "signals": {
@@ -14,6 +15,11 @@
       "_instances": "SystemFunctionsInternalTasuInst1",
       "_methods": ["sendTasuRequest"],
       "_broadcasts": ["sendTasuResponse"]
+    },
+    "de.bmw.infotainment.vehicle.CDS": {
+      "_optional": "E% from the rev counter at key-on (bootmod3 shows it there; read the DME without it)",
+      "statusEngineSpeed2": "rs",
+      "statusEngineStatus": "rs"
     },
     "de.bmw.infotainment.KombiIF": {
       "_optional": "the fuel in the tank for the fill-up planner (set by hand without it)",
@@ -35,7 +41,7 @@
   "settings": [
     {"key": "source", "label": "Read E% from", "type": "choice", "default": "auto",
      "options": [["auto", "Auto (the source that answers)"], ["550D", "DME identifier 550D"], ["OBD52", "OBD-II PID 52"],
-       ["manual", "By hand (your tune doesn't report it: set it from your flex gauge)"]]},
+       ["tach", "Rev counter at key-on (bootmod3 shows E% there)"], ["manual", "By hand (your tune doesn't report it: set it from your flex gauge)"]]},
     {"key": "interval", "label": "Read every", "type": "number", "unit": "s", "default": 5, "markDefault": true,
      "steps": [2, 5, 10, 30]},
     {"key": "target", "label": "Target ethanol", "type": "number", "unit": "%", "default": 30,
