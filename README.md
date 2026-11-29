@@ -69,8 +69,10 @@ needle as E% (÷ 100) when:
   1 rpm for 1.5 s. A real idle always wanders a little, so an idle isn't taken for E7.
 
 Never while driving. *Auto* uses it whenever the DME answers 0 %, and keeps the last value across restarts.
-Standing still, hold cruise control until E% shows, for about 2 s; the Source page shows what the rev
-counter showed. This follows bootmod3's description and **hasn't been checked on a car yet**.
+Standing still, hold cruise control until E% shows, for about 2 s. The **Rev counter** page shows the
+engine speed the car sent over the last 30 s, with the engine state and road speed as received, and what
+the app made of them. If it doesn't read, a photo of that page right after holding cruise control shows
+why. This follows bootmod3's description and **hasn't been checked on a car yet**.
 
 When every source answers 0 %, the Ethanol page asks whether your flex gauge shows more, and offers
 **Set by hand**. **Read E% from › By hand** is the same choice in Settings. You then set E% to what

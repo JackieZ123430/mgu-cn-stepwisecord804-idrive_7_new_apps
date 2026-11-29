@@ -39,8 +39,8 @@ const { TankLearner } = require('./tank');
 const { TachReader } = require('./tach');
 
 const W = 1600, H = 520;
-const TABS = ['Ethanol', 'Fill-up', 'History', 'Source'];
-const PG_E = 0, PG_FILL = 1, PG_HIST = 2, PG_SRC = 3;
+const TABS = ['Ethanol', 'Fill-up', 'History', 'Source', 'Rev counter'];
+const PG_E = 0, PG_FILL = 1, PG_HIST = 2, PG_SRC = 3, PG_TACH = 4;
 const HOUR = 3600 * 1000, DAY = 24 * HOUR;
 const MARKS = [10, 30, 50, 85];
 const NRC = { 0x11: 'service not supported', 0x12: 'not supported', 0x13: 'wrong length', 0x22: 'conditions not correct',
@@ -392,6 +392,36 @@ mgu.run({
             cv.text('Reading only, nothing is written. Ignition on: the DME doesn\'t answer while the car sleeps. Close the app while flashing the DME.', 48, p.y + p.h - 20, 18, t.dim);
         }
 
+        /* ---------- Rev counter: what the car sends, to see what the needle does with cruise control held ---------- */
+        function drawTach(cv, t) {
+            const bottom = G.pageBottom(cv), now = Date.now();
+            const pts = tach.trace.filter((s) => s[1] !== null).map((s) => [(s[0] - now) / 1000, s[1]]);
+            const top = Math.max(2000, Math.ceil((Math.max.apply(null, [0].concat(pts.map((p) => p[1]))) + 300) / 1000) * 1000);
+            const p = G.panel(cv, t, 24, G.TOP, 1000, bottom - G.TOP - 8, 'Engine speed the car sends, last 30 s');
+            G.chart(cv, t, 40, G.TOP + 56, 968, p.h - 64, {
+                xMin: -30, xMax: 0, yMin: 0, yMax: top, xStep: 5, yStep: top > 4000 ? 2000 : 500,
+                xFmt: (v) => (v === 0 ? 'now' : v + ' s'), yFmt: (v) => String(v),
+                series: [{ pts, color: t.accent, width: 2.5 }], empty: 'Nothing received yet: is the ignition on?',
+            });
+            const q = G.panel(cv, t, 1040, G.TOP, 536, bottom - G.TOP - 8, 'What the app sees');
+            const line = (i, label, value, col) => {
+                const y = G.TOP + 84 + i * 40;
+                cv.text(label, 1060, y, 20, t.dim, { font: 'bold' });
+                cv.text(String(value), 1556, y, 22, col || t.text, { align: 'right', font: 'bold', literal: true });
+            };
+            const raw = tach.raw, recent = tach.trace.filter((s) => now - s[0] < 3000 && s[1] !== null).map((s) => s[1]);
+            const spread = recent.length ? Math.max.apply(null, recent) - Math.min.apply(null, recent) : null;
+            line(0, 'Engine state', raw.state === undefined ? 'not sent' : String(raw.state), raw.state === undefined ? t.warn : null);
+            line(1, 'Road speed', raw.kmh === undefined ? 'not sent' : (isNum(raw.kmh) ? raw.kmh.toFixed(1) : String(raw.kmh)) + ' km/h', raw.kmh === undefined ? t.warn : null);
+            line(2, 'Engine speed', raw.rpm === undefined ? 'not sent' : (isNum(raw.rpm) ? raw.rpm.toFixed(2) : String(raw.rpm)) + ' rpm', raw.rpm === undefined ? t.warn : null);
+            line(3, 'It wanders (last 3 s)', spread === null ? '--' : spread.toFixed(2) + ' rpm');
+            line(4, 'Received: rpm / state / speed', tach.counts.rpm + ' / ' + tach.counts.state + ' / ' + tach.counts.speed);
+            line(5, 'Now', tach.seen, tach.seen === 'reading' ? t.ok || t.text : null);
+            const tr = tach.current();
+            line(6, 'E% from it', tr ? tr.value + ' %, ' + ago(now - tr.at) : 'none yet', tr ? t.ok || t.text : t.dim);
+            cv.text('Standing still, hold cruise control until E% shows, then look here.', 1060, q.y + q.h - 22, 17, t.dim);
+        }
+
         /* ---------- frame ---------- */
         let page = 0;
         async function render() {
@@ -400,6 +430,7 @@ mgu.run({
             if (page === PG_E) drawEthanol(cv, t);
             else if (page === PG_FILL) drawFill(cv, t);
             else if (page === PG_HIST) drawHistory(cv, t);
+            else if (page === PG_TACH) drawTach(cv, t);
             else drawSource(cv, t);
             G.frame(cv, t, TABS, page, [demo() && { text: 'DEMO' }]);
             await ui.image('MAIN_GFX', cv);

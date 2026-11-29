@@ -18,6 +18,7 @@ let failures = 0;
 const tests = [];
 function test(name, fn) { tests.push([name, fn]); }
 function eq(a, b, msg) { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error((msg || 'expected') + ': ' + JSON.stringify(b) + ', got ' + JSON.stringify(a)); }
+function ok(c, msg) { if (!c) throw new Error(msg || 'not ok'); }
 function near(a, b, tol, msg) { if (!(Math.abs(a - b) <= tol)) throw new Error((msg || 'expected') + ' ~' + b + ', got ' + a); }
 
 const D550 = byKey('550D'), OBD = byKey('OBD52');
@@ -184,7 +185,7 @@ test('tach: never while driving, starting or with the state unknown; an idle hel
     let t = 0;
     const r = new TachReader('/x', { fs: memFs(), now: () => t });
     for (; t < 5000; t += 500) r.rpm(980);
-    eq([r.current(), r.seen], [null, 'engine state unknown']);
+    eq([r.current(), r.seen], [null, 'driving'], 'state and speed unknown: nothing');
     r.engine(2); r.speed(50);
     for (; t < 10000; t += 500) r.rpm(2000);
     eq([r.current(), r.seen], [null, 'driving']);
@@ -198,6 +199,16 @@ test('tach: never while driving, starting or with the state unknown; an idle hel
     r.engine('MOTOR_STARTET');
     for (let k = 0; k < 6; k++) { t += 500; r.rpm(3000); }
     eq(r.current(), null, 'starting');
+});
+test('tach: no engine state from the car: judged as running (a jump, then an exact hold), standing still', () => {
+    let t = 0;
+    const r = new TachReader('/x', { fs: memFs(), now: () => t });
+    r.speed(0);
+    [702.25, 698.5, 701].forEach((v) => { r.rpm(v); t += 250; });
+    [1020, 1021, 1020, 1020.5, 1020].forEach((v) => { r.rpm(v); t += 450; });
+    eq(r.current().value, 10.2);
+    eq([r.counts.rpm, r.counts.speed, r.counts.state, r.raw.state], [8, 1, 0, undefined], 'what the car sent, for the page');
+    ok(r.trace.length === 8 && r.trace[7][1] === 1020);
 });
 test('tach: engine off, a needle that keeps moving or rests at 0 gives nothing', () => {
     let t = 0;

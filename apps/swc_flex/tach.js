@@ -13,21 +13,25 @@
  *   t.rpm(rpm)          the engine speed the car sends (rpm, already scaled); true when it took a reading
  *   t.current()         { value, at } of the last E% seen on the needle (kept in the file across restarts), or null
  *   t.seen              what it saw last (the Source page)
+ *   t.trace             the last TRACE_MS of samples, [[at, rpm, state, kmh], ...], and t.raw, t.counts: what the
+ *                       car sent (the Rev counter page: to see what the needle does when the cruise button is held)
  *
  * When is the needle the E%, not the engine?
  *   engine off:                 the needle held above 0 (within OFF_BAND rpm) for HOLD_MS
  *   engine running, standing:   the needle jumped JUMP rpm or more away from where it was (the idle) and holds
  *                               EXACTLY (within EXACT rpm, the signal's steps are 0.25 rpm) for HOLD_MS: a value
  *                               put there, as a real idle always wanders a little
- *   moving, starting, unknown:  never
+ *   engine state not sent:      as running (the jump and the exact hold), standing still
+ *   moving, starting:           never
  * Not confirmed on a car yet: this follows how bootmod3 describes its display.
  */
 const HOLD_MS = 1500;
 const OFF_BAND = 60;            // rpm (0.6 % ethanol)
-const EXACT = 1;                // rpm
+const EXACT = 3;                // rpm
 const JUMP = 150;               // rpm
 const MIN_RPM = 100, MAX_RPM = 10000;
 const STILL_KMH = 2;
+const TRACE_MS = 30000;
 
 const OFF = { MOTOR_AUS: true, 0: true, '0': true };
 const RUNNING = { MOTOR_LAEUFT: true, 2: true, '2': true };
@@ -47,6 +51,9 @@ class TachReader {
         this.before = null;         // where it held before (the idle, with the engine running)
         this.last = null;
         this.seen = 'not seen yet';
+        this.trace = [];
+        this.raw = { state: undefined, kmh: undefined, rpm: undefined };
+        this.counts = { state: 0, speed: 0, rpm: 0 };
     }
 
     load() {
@@ -64,17 +71,22 @@ class TachReader {
     reset() { this.ref = null; this.before = null; this.n = 0; this.sum = 0; }
 
     engine(state) {
+        this.raw.state = state; this.counts.state++;
         const s = state === undefined || state === null ? null : OFF[state] ? 'off' : RUNNING[state] ? 'running' : 'other';
         if (s !== this.state) this.reset();
         this.state = s;
     }
 
-    speed(kmh) { this.kmh = typeof kmh === 'number' && isFinite(kmh) ? kmh : null; }
+    speed(kmh) { this.kmh = typeof kmh === 'number' && isFinite(kmh) ? kmh : null; this.raw.kmh = kmh; this.counts.speed++; }
 
     rpm(rpm) {
         const now = this.now();
-        const running = this.state === 'running';
-        if (this.state !== 'off' && !running) { this.seen = this.state === null ? 'engine state unknown' : 'engine starting'; this.reset(); return false; }
+        this.raw.rpm = rpm; this.counts.rpm++;
+        this.trace.push([now, typeof rpm === 'number' && isFinite(rpm) ? rpm : null, this.state, this.kmh]);
+        while (this.trace.length && now - this.trace[0][0] > TRACE_MS) this.trace.shift();
+        // (no engine state from the car: judged as running, the stricter test)
+        const running = this.state === 'running' || this.state === null;
+        if (this.state !== 'off' && !running) { this.seen = 'engine starting'; this.reset(); return false; }
         if (running && !(this.kmh !== null && this.kmh < STILL_KMH)) { this.seen = 'driving'; this.reset(); return false; }
         if (typeof rpm !== 'number' || !isFinite(rpm) || rpm < MIN_RPM || rpm > MAX_RPM) {
             this.reset();
@@ -103,4 +115,4 @@ class TachReader {
     current() { return this.last; }
 }
 
-module.exports = { TachReader, HOLD_MS, OFF_BAND, EXACT, JUMP };
+module.exports = { TachReader, HOLD_MS, OFF_BAND, EXACT, JUMP, TRACE_MS };
