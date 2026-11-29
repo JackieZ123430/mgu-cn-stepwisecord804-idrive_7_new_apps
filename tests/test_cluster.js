@@ -235,6 +235,7 @@ test('layout: outside temperature, range, odometer (km or mi), clock', () => {
     eq(txt({ text: 'odometer' }, { odometer: 48213 }, { unit: 'mph' }), '29958 mi');
     eq(txt({ text: 'clock' }, { clock: '09:05' }), '09:05');
     eq(txt({ text: 'clock' }, {}), '--:--');
+    eq([txt({ text: 'ready' }, { rpm: 820 }), txt({ text: 'ready' }, { rpm: 0 }), txt({ text: 'ready' }, {})], ['READY', '', ''], 'READY while the engine runs');
 });
 test('layout: shapes (panels, discs); upright segmented bars; torque, power and hp', () => {
     const c = L.compile(T.normalize({ pieces: [

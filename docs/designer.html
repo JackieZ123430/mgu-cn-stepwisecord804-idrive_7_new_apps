@@ -182,7 +182,7 @@ code { background: #0b0d12; border: 1px solid var(--line); border-radius: 4px; p
     const VALUES = {
         dial: ['speed', 'rpm', 'coolant', 'oil', 'fuel', 'torque', 'power', 'hp'],
         text: ['speed', 'rpm', 'gear', 'unit', 'coolant', 'oil', 'fuel', 'fuelL', 'outside', 'range', 'odometer', 'clock',
-            'torque', 'power', 'hp', 'static'],
+            'torque', 'power', 'hp', 'ready', 'static'],
         bar: GAUGE,
         arc: GAUGE,
     };
@@ -336,7 +336,7 @@ code { background: #0b0d12; border: 1px solid var(--line); border-radius: 4px; p
  *   ICONS                                   icon name -> its character in CHARS (the icon piece)
  *
  *   values: { speed (shown, in the unit), rpm, gear ('D4', 'P', ...), coolant, oil, outside (°C), fuelL (l),
- *             range, odometer (km), clock ('14:05') }
+ *             range, odometer (km), clock ('14:05') }   readout 'ready': READY while the engine runs
  *   MAP_SIZE    the map's own picture (cluster-render's map target), the most a window shows of it
  */
 (function (root, factory) {
@@ -579,6 +579,7 @@ code { background: #0b0d12; border: 1px solid var(--line); border-radius: 4px; p
                 break;
             }
             case 'clock': s = v.clock || '--:--'; break;
+            case 'ready': s = n(v.rpm) && v.rpm >= 400 ? 'READY' : ''; break;          // the engine running
             case 'torque': case 'power': case 'hp': s = n(v[role.text]) ? String(Math.round(v[role.text])) : '--'; break;
             default: s = '';
         }
@@ -1024,7 +1025,7 @@ window.SWC_DATA = {"glyphs":"U1dDQQAIgAEBAAAAH4sIAAAAAAACA+y9d2AWxdr3vyfml5OccMI
     };
     const VALUE_NAMES = { speed: 'speed', rpm: 'engine speed', coolant: 'coolant °C', oil: 'oil °C', fuel: 'fuel %', fuelL: 'fuel litres',
         gear: 'gear', unit: 'speed unit', outside: 'outside °C', range: 'range', odometer: 'odometer', clock: 'clock',
-        torque: 'torque Nm', power: 'power kW', hp: 'power hp', static: 'fixed text' };
+        torque: 'torque Nm', power: 'power kW', hp: 'power hp', ready: 'READY (engine running)', static: 'fixed text' };
     const TYPE_NAMES = { dial: 'Dial', text: 'Readout', icon: 'Icon', bar: 'Bar', arc: 'Arc', shape: 'Shape', map: 'Map window' };
 
     /* ---------- the design ---------- */

@@ -260,39 +260,40 @@
     }
 
     /**
-     * A plain car seen from above, lying in the xy plane (its front towards +y), length L, width W: a body lofted
-     * through rounded cross-sections, a glass cabin on it, wheels at the corners. Not any maker's car.
+     * A plain low sports car seen from above, lying in the xy plane (its front towards +y), length L, width W: a body
+     * lofted through rounded cross-sections, swelling over the wheels; a cabin set forward, glass all round it under
+     * a painted roof; a long rear deck with a dark engine cover; wheels just showing. Not any maker's car.
      */
     function car(L, W, paint, glass, tyre) {
-        const H = W * 0.36, ring = 24, st = 40;
-        // along the length (t: -1 rear .. 1 front): half the width (a waist between the wheels), the body's height
-        // with the cabin's hump on it, and the ends rounded shut
-        const half = (t) => W / 2 * (0.9 - 0.06 * Math.exp(-Math.pow(t * 2.2, 2)) + 0.1 * Math.max(0, 1 - Math.pow(Math.abs(t), 4)) * 0);
-        const cabin = (t) => Math.exp(-Math.pow((t + 0.06) / 0.36, 4));
-        const high = (t) => H * (0.5 + 0.5 * cabin(t));
-        const end = (t) => Math.pow(Math.max(0, 1 - Math.pow(Math.abs(t), 6)), 0.3);
+        const H = W * 0.32, ring = 28, st = 56;
+        const bump = (t, c, w) => Math.exp(-Math.pow((t - c) / w, 2));
+        // along the length (t: -1 rear .. 1 front): half the width (wings over the wheels, a waist between), the
+        // body's height (a low nose, the cabin's hump, the deck), the ends rounded shut
+        const half = (t) => W / 2 * (0.82 + 0.13 * bump(t, 0.56, 0.22) + 0.17 * bump(t, -0.56, 0.26) - 0.03 * bump(t, 0, 0.2));
+        const cabin = (t) => Math.exp(-Math.pow((t - 0.08) / 0.3, 4));
+        const high = (t) => H * (0.42 + 0.12 * bump(t, -0.5, 0.35) + 0.5 * cabin(t) + 0.05 * bump(t, 0.6, 0.2));
+        const end = (t) => Math.pow(Math.max(0, 1 - Math.pow(Math.abs(t), t > 0 ? 5 : 8)), 0.3);
         const rows = [];
         for (let i = 0; i <= st; i++) {
-            const t = -1 + 2 * i / st, k = Math.max(0.04, end(t)), hw = half(t) * k, hz = high(t) * Math.max(0.3, k);
+            const t = -1 + 2 * i / st, k = Math.max(0.04, end(t)), hw = half(t) * k, hz = high(t) * Math.max(0.35, k);
             const row = [];
             for (let j = 0; j <= ring; j++) {
-                // the cross-section: flat-ish sides, a rounded top that narrows over the cabin (a tumblehome)
-                const a = Math.PI * j / ring, c = Math.cos(a), s = Math.sin(a), narrow = 1 - 0.32 * cabin(t) * Math.pow(s, 3);
-                row.push([Math.sign(c) * Math.pow(Math.abs(c), 0.5) * hw * narrow, t * L / 2, Math.pow(s, 0.6) * hz]);
+                // flat-ish sides, a rounded top narrowing over the cabin
+                const a = Math.PI * j / ring, c = Math.cos(a), s = Math.sin(a), narrow = 1 - 0.36 * cabin(t) * Math.pow(s, 4);
+                row.push([Math.sign(c) * Math.pow(Math.abs(c), 0.45) * hw * narrow, t * L / 2, Math.pow(s, 0.55) * hz]);
             }
             rows.push(row);
         }
-        // glass: the windscreen, the side windows and the rear window, on the cabin; the roof and the rest painted
         const g = surface(rows, (i, j) => {
             const t = -1 + 2 * i / st, s = Math.sin(Math.PI * j / ring), cb = cabin(t);
-            if (cb < 0.35) return paint;
-            const roof = s > 0.86 && t > -0.3 && t < 0.12;
-            const glassy = s > 0.55 && !roof;
-            return glassy ? glass : paint;
+            if (t > -0.62 && t < -0.24 && s > 0.8) return mix(glass, paint, 0.12);        // the engine cover
+            if (cb < 0.4) return paint;
+            const roof = s > 0.9 && t > -0.12 && t < 0.18;
+            return s > 0.62 && !roof ? glass : paint;
         }, (i, j) => [j / ring, i / st], false);
         // wheels: short cylinders just showing at the sides
-        [[-1, 0.6], [1, 0.6], [-1, -0.58], [1, -0.58]].forEach(([sx, t]) => {
-            const r = W * 0.16, wd = W * 0.1, cy = t * L / 2, cx = sx * (W / 2 * 0.86);
+        [[-1, 0.56], [1, 0.56], [-1, -0.56], [1, -0.56]].forEach(([sx, t]) => {
+            const r = W * 0.16, wd = W * 0.1, cy = t * L / 2, cx = sx * (half(t) * 0.88);
             const wr = [];
             for (let k = 0; k <= 1; k++) {
                 const row = [];
@@ -301,6 +302,8 @@
             }
             merge(g, surface(wr, () => tyre, () => [0, 0], true));
         });
+        // mirrors: small blades at the front of the cabin
+        [-1, 1].forEach((sx) => merge(g, box(sx * (half(0.32) * 0.86 + 3), 0.32 * L / 2, H * 0.62, 9, 5, 4, paint, sx * 12)));
         return g;
     }
 

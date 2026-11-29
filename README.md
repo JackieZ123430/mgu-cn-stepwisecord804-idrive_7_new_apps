@@ -87,6 +87,9 @@ app is open.
 - **Needle:** one part the renderer turns about z, as the flat needles are turned.
 - **Cost:** about 33,000 triangle indices in all, against cluster-render's 393,216 for one layer. It is built in
   a fraction of a second, and about 480 KB of geometry is sent once.
+- **Matched to the photo.** The places and sizes are measured off the reference photo. The lettering is lighter
+  and narrower, the minor ticks fall every 200 rpm, and the needle runs from the disc's edge to the rim.
+  **READY** shows at lower left while the engine runs. The Engine data panel is flat, with recessed gauges.
 - **Not tested on a car yet.** The preview draws it as cluster-render describes 3D models: a pose is T · R · S,
   and parts draw in the order they are made. On the car, colours, edge smoothing and how fast it draws may
   differ.

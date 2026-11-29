@@ -42,7 +42,7 @@
     };
     const VALUE_NAMES = { speed: 'speed', rpm: 'engine speed', coolant: 'coolant °C', oil: 'oil °C', fuel: 'fuel %', fuelL: 'fuel litres',
         gear: 'gear', unit: 'speed unit', outside: 'outside °C', range: 'range', odometer: 'odometer', clock: 'clock',
-        torque: 'torque Nm', power: 'power kW', hp: 'power hp', static: 'fixed text' };
+        torque: 'torque Nm', power: 'power kW', hp: 'power hp', ready: 'READY (engine running)', static: 'fixed text' };
     const TYPE_NAMES = { dial: 'Dial', text: 'Readout', icon: 'Icon', bar: 'Bar', arc: 'Arc', shape: 'Shape', map: 'Map window' };
 
     /* ---------- the design ---------- */

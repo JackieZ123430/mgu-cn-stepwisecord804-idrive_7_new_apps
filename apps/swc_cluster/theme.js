@@ -33,7 +33,7 @@
     const VALUES = {
         dial: ['speed', 'rpm', 'coolant', 'oil', 'fuel', 'torque', 'power', 'hp'],
         text: ['speed', 'rpm', 'gear', 'unit', 'coolant', 'oil', 'fuel', 'fuelL', 'outside', 'range', 'odometer', 'clock',
-            'torque', 'power', 'hp', 'static'],
+            'torque', 'power', 'hp', 'ready', 'static'],
         bar: GAUGE,
         arc: GAUGE,
     };

@@ -19,7 +19,7 @@
  *   ICONS                                   icon name -> its character in CHARS (the icon piece)
  *
  *   values: { speed (shown, in the unit), rpm, gear ('D4', 'P', ...), coolant, oil, outside (°C), fuelL (l),
- *             range, odometer (km), clock ('14:05') }
+ *             range, odometer (km), clock ('14:05') }   readout 'ready': READY while the engine runs
  *   MAP_SIZE    the map's own picture (cluster-render's map target), the most a window shows of it
  */
 (function (root, factory) {
@@ -262,6 +262,7 @@
                 break;
             }
             case 'clock': s = v.clock || '--:--'; break;
+            case 'ready': s = n(v.rpm) && v.rpm >= 400 ? 'READY' : ''; break;          // the engine running
             case 'torque': case 'power': case 'hp': s = n(v[role.text]) ? String(Math.round(v[role.text])) : '--'; break;
             default: s = '';
         }
