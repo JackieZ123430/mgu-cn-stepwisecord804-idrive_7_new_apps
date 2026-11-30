@@ -27,6 +27,7 @@ jobs:
       - run: node tests/test_apps.js
       - run: node tests/test_flex.js
       - run: node tests/test_cluster.js
+      - run: node tests/test_tasks.js
 
   # The kit's own tests that don't need the upstream apps (the rest test apps that aren't in this
   # repository: Redline, G-Force, Fault Scanner...), and our apps on a current Node.
@@ -43,6 +44,7 @@ jobs:
       - run: node tests/test_apps.js
       - run: node tests/test_flex.js
       - run: node tests/test_cluster.js
+      - run: node tests/test_tasks.js
       - run: node kit/tools/test_runtime.js
       - run: node kit/tools/test_dids.js
       - run: node kit/tools/test_engine.js

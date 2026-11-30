@@ -7,6 +7,7 @@ Apps for the BMW iDrive 7 head unit (MGU), meant to be installed through the
 |---|---|---|
 | [Flex Fuel](#flex-fuel) | `swc_flex` | ethanol content (E%) from a flex fuel kit, fill-up planner, history. Runs in the emulator; **not run on a car yet** |
 | [Cluster](#cluster) | `swc_cluster` | your own gauges on the instrument cluster, in designs you make with the [Cluster designer](#designs) (Sport 3D, Sport, Cockpit, Classic, Track built in), with the phone's map from Maps on cluster in a map window; needles animated by the cluster and pointed ahead to keep up with the factory ones. Previewed on a computer; **not run on a car yet** |
+| [Task Manager](#task-manager) | `swc_tasks` | what uses the head unit's processor and memory, per process and per service or app: CPU now, on average, at its peak; a report to photograph as QR codes. Read only. Checked on a computer's `/proc`; **not run on a car yet** |
 
 The app kit in `kit/` and the install scripts in `deploy/` are copied from
 [cauliflowermossgrape/idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps);
@@ -295,6 +296,51 @@ warnings stay on top.
 while it's out of date); `tools/test_designer.js` checks the designer in Chromium. The preview, art and
 designer tests need Playwright with Chromium (development only).
 
+## Task Manager
+
+![Task Manager in the live emulator, on sample data](docs/emulator-swc_tasks.png)
+
+*Task Manager in the live emulator, on made-up sample data (the names are not the head unit's).*
+
+What uses the head unit's processor and memory, to find out what would be worth turning off (a satellite
+radio you don't use, an app that runs in the background) before turning anything off. Four pages:
+
+- **Overview:** the processor in use now and over the last minutes, each core, memory used and available,
+  load, how long the head unit has been running, the busiest services now, and what this app's own looking
+  costs.
+- **Processes:** every process with its CPU now, its **average** while watched, its **peak**, and its memory.
+  Sort by any of them; **Freeze** stops the list moving while you read it. A row opens the process: its
+  service, user, threads, command line, how long it has run, and its CPU since you opened it.
+- **Services:** the same per thing you could turn off as a whole: a **systemd service**, an **app** of the
+  app platform (they all run under `oapcontroller`, each as its own user, named from the platform's
+  `uids.txt` or the app's `package.json` where this app may read them), or the **kernel**'s own threads. A
+  service keeps the CPU of its processes that have ended.
+- **Report:** the busiest services and processes over the time watched. **Show as QR codes**: each code is
+  plain text a phone's camera reads (no decoder needed), to photograph and send. **Save to a file**: in the
+  app's data folder (`/var/opt/public/oap/oap_<uid>/data/report-<date>.txt`).
+
+![The Services page, sorted by average](docs/emulator-swc_tasks-services.png)
+
+**Percentages are of the whole processor**, all its cores together: a process using one core of four in
+full shows 25 %. *Now* is since the look before; *average* since the app first saw it (or since **Reset**);
+*peak* the highest *now*.
+
+**Watching while you use the car.** It looks every 2 s (setting *Look every*) while its screen is shown,
+and by default for 10 minutes after it closes (setting *Keep watching after the screen closes*: off, 10, 30,
+60 minutes or until the head unit restarts). Open it, then use navigation, the radio, CarPlay and so on, and
+come back: the averages cover all of it. One look reads `/proc/<pid>/stat` for every process (the rest of a
+process's details once); the Overview shows what that costs on your head unit.
+
+**Read only.** It reads `/proc` and nothing else (`apps/swc_tasks/procfs.js`): it never stops, pauses or
+slows down a process, and sends nothing to the car. If the head unit hides other users' processes from apps
+(`/proc` mounted with `hidepid`), only this app's own show, and the Overview says so.
+
+**Not run on a car yet.** Checked on a computer's `/proc` and against a made-up one (`tests/test_tasks.js`).
+On the car, check that other processes are visible, and that apps are named (else they show as
+`app <uid>`).
+
+---
+
 ## How iDrive 7 apps work (from the reference repositories)
 
 | Repository | What it is | What to take from it |
@@ -401,6 +447,7 @@ kit files it uses shows up as an update. Also install `idrive7-renderd`
 node tests/test_apps.js               # every app in apps/ (or name one: node tests/test_apps.js swc_flex)
 node tests/test_flex.js               # Flex Fuel's logic against a fake DME, the fill-up maths, the history
 node tests/test_cluster.js            # Cluster: predictor, needles, when it shows, the client against a fake cluster-render
+node tests/test_tasks.js              # Task Manager: reading /proc, CPU now / average / peak per process and service, against a made-up /proc
 ```
 
 For each app it checks `app.json` (id and prefix, a free `loggingId`, version, `mguHmi`, the
@@ -416,12 +463,13 @@ here with "Cannot find module 'apps/...'". That's expected.
 
 ## Next steps
 
-1. **Try the apps on the car:** Flex Fuel (ignition on, its Source page) and Cluster (with cluster-render
-   from `robertnisipeanu/idrive-apps`; the latency test to tune the look-ahead).
+1. **Try the apps on the car:** Flex Fuel (ignition on, its Source page), Cluster (with cluster-render
+   from `robertnisipeanu/idrive-apps`; the latency test to tune the look-ahead) and Task Manager (its
+   Report page after a drive).
 2. **A new app**: a folder `apps/swc_<name>/` with `app.json` and `main.js` (section 6 of the
    [kit's README](https://github.com/cauliflowermossgrape/idrive7-apps#6-writing-your-own-app) has a
    minimal example), a new `id`, `title`,
-   `loggingId` (`OAN4`, ...) and its own `icon.png` (`node kit/tools/make_icon.js <glyph> apps/<id>/icon.png`:
+   `loggingId` (`OAN5`, ...) and its own `icon.png` (`node kit/tools/make_icon.js <glyph> apps/<id>/icon.png`:
    the car's build doesn't download the icon tool).
 3. **Extract `oap-sdk` from your car** and build an installable package, or add this repository
    as a Store source and let the car build it.
