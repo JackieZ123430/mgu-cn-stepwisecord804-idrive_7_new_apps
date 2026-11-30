@@ -671,10 +671,13 @@ def build(app_id, language='en', preview_only=False):
             shutil.copytree(p, os.path.join(src, 'javascript', 'kit', f))
         else:
             shutil.copy(p, os.path.join(src, 'javascript', 'kit', f))
-    # (local change, see kit/UPSTREAM) the repository's licence, and the MIT notice of the kit packed in above
+    # (local change, see kit/UPSTREAM) the app's licence (its own LICENSE, else the repository's), and the MIT
+    # notice of the kit packed in above
     for f in ('LICENSE', 'LICENSE.MIT'):
-        if os.path.exists(os.path.join(ROOT, f)):
-            shutil.copy(os.path.join(ROOT, f), os.path.join(src, f))
+        own = os.path.join(adir, f)
+        p = own if f == 'LICENSE' and os.path.exists(own) else os.path.join(ROOT, f)
+        if os.path.exists(p):
+            shutil.copy(p, os.path.join(src, f))
     if missing:
         # what fit_to_unit took out: the app logs it at each start (kit/runtime/mgu.js)
         json.dump(missing, open(os.path.join(src, 'javascript', 'kit', 'missing-interfaces.json'), 'w', encoding='utf-8', newline='\n'), indent=1)

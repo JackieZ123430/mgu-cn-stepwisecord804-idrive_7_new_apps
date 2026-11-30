@@ -478,7 +478,9 @@ here with "Cannot find module 'apps/...'". That's expected.
 
 ## Licence
 
-This repository's own code (`apps/`, `tests/`) is **GPL-3.0-or-later** (`LICENSE`).
+This repository's own code (`apps/`, `tests/`) is **GPL-3.0-or-later** (`LICENSE`), except **Flex Fuel**
+(`apps/swc_flex`), which is **MIT** (`apps/swc_flex/LICENSE`, also offered to cauliflowermossgrape/idrive7-apps),
+and the bootmod3 memory reference (`docs/bm3-memory`, MIT). Each app package carries its own app's licence.
 Anything distributed that is built from it must also be open source under the GPL.
 
 Copied parts keep their licences:

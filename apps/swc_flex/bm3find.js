@@ -1,5 +1,5 @@
 'use strict';
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /**
  * bm3find.js - finds where bootmod3 keeps the ethanol content, by reading only. bootmod3's own channel ("bootmod3
  * Flex Ethanol %") has no public address, but its CustomROM keeps its controls in a small block whose place is known

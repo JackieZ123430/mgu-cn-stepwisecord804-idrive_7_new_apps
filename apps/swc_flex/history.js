@@ -1,5 +1,5 @@
 'use strict';
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /**
  * history.js - the readings kept over time, in the app's data folder (ethanol-history.json).
  *

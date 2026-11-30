@@ -1,5 +1,5 @@
 'use strict';
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /**
  * blend.js - what to put in the tank to reach an ethanol share (the idea from Car Vitals' Fuel mix page in
  * cauliflowermossgrape/idrive7-apps; here with the share in the tank measured instead of typed in).

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /**
  * bm3_ram.js - where bootmod3 keeps the ethanol content in the DME's memory: its "bootmod3 Flex Ethanol %" RAM
  * channel (bootmod3's docs list it only as a RAM channel for datalogging, CustomROM; no standard identifier has

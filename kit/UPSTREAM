@@ -4,8 +4,8 @@ kit/ and deploy/ are copied unchanged from that commit.
 Local changes:
 - kit/tools/emu.js: builds with --preview-only when oap-sdk/ is missing, so the emulator runs without BMW's SDK.
 - kit/tools/build.py: package.json "license" comes from app.json "license" (was always UNLICENSED), and the
-  repository's LICENSE and LICENSE.MIT are copied into every app package (the kit's MIT notice travels with
-  the kit runtime the package contains).
+  app's licence (apps/<id>/LICENSE when it has one, else the repository's LICENSE) and LICENSE.MIT are copied
+  into every app package (the kit's MIT notice travels with the kit runtime the package contains).
 - kit/runtime/pack.js: names(), every file's name in a pack or its folder (Cluster lists its themes with it).
 - kit/runtime/readonly-diag.js: opts.memory, the memory ReadMemoryByAddress (23 14 <address> <size>) may read,
   fixed when the link is made: at most 12 entries, each to one unit, an exact read (1-8 bytes) or a range (at

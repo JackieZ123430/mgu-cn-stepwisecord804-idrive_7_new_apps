@@ -72,7 +72,10 @@ ids.forEach((id) => {
             if (s.type === 'choice') assert((s.options || []).some((o) => o[0] === s.default), 'setting ' + s.key + ': default is not one of its options');
             if (s.type === 'number' && s.steps) assert(s.steps.indexOf(s.default) >= 0, 'setting ' + s.key + ': default is not one of its steps');
         });
-        assert(spec.license === 'GPL-3.0-or-later', 'license must be "GPL-3.0-or-later" (the repository\'s, LICENSE)');
+        // the repository's licence, or MIT with the app's own LICENSE (Flex Fuel, also in cauliflowermossgrape/idrive7-apps)
+        const ownLicense = path.join(APPS, id, 'LICENSE');
+        assert(spec.license === 'GPL-3.0-or-later' || (spec.license === 'MIT' && fs.existsSync(ownLicense) && /^MIT License/.test(fs.readFileSync(ownLicense, 'utf8'))),
+            'license must be "GPL-3.0-or-later" (the repository\'s, LICENSE), or "MIT" with apps/' + id + '/LICENSE');
         assert(fs.existsSync(path.join(APPS, id, 'main.js')), 'no main.js');
         // the Store's build downloads only mgu-repo.json's "shared" files, without kit/tools/make_icon.js: an
         // app brings its own icon (node kit/tools/make_icon.js <glyph> apps/<id>/icon.png); the Store lists it too

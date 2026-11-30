@@ -1,5 +1,5 @@
 'use strict';
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /**
  * tank.js - the fuel tank's size, learned from the fuel level the instrument cluster reports (KombiIF
  * statusRangeTankStatus.fluidLevelFuelTank, litres). The car reports no capacity of its own, so:
