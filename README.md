@@ -66,6 +66,12 @@ button is held. Version 0.6 read the engine speed the car sends to the head unit
 it stays the real engine speed. bootmod3 moves only the needle the instrument cluster draws, and no other
 engine-speed value reaches the head unit. So it can't be read that way.
 
+**The bootmod3 memory reference** ([`docs/bm3-memory`](docs/bm3-memory/README.md)): what bootmod3's
+CustomROM keeps where in the DME's memory, per build. It covers the marker, the control block, the map and
+burble fields, and the ethanol candidates found here, each marked confirmed, likely or candidate, with
+evidence. It's a JSON file anyone can use (MIT), with a page made from it (`node tools/bm3_table.js`).
+Flex Fuel's build list is made from it too.
+
 **Finding E% in bootmod3's memory.** bootmod3 keeps E% in its own memory, at an address it doesn't publish.
 Apps that switch bootmod3 maps (Live Adjustments, from *BM3 Live* by ezl0l) know where its **control block**
 is for each bootmod3 build. They read bootmod3's marker (`0x807FFE50`) to learn the build, and the map

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 /**
  * bm3_blocks.js - where bootmod3's CustomROM keeps its own control block in the DME's memory, per bootmod3 build
- * (the ROM token in its marker). Derived from the ROM layouts of "BM3 Live" by ezl0l (idrive7-apps PR #29) as kept
- * in cauliflowermossgrape/idrive7-apps apps/live_adjustments/bm3_profiles.js (MIT License, Copyright (c) 2026
- * cauliflowermossgrape): there the map switch is at the block + 0x006. Protocol address metadata only; a listed
- * build is not a compatibility certification.
+ * (the ROM token in its marker). MADE BY tools/bm3_table.js FROM docs/bm3-memory/bm3-memory.json: edit that.
+ * The layouts are from "BM3 Live" by ezl0l (idrive7-apps PR #29) as kept in cauliflowermossgrape/idrive7-apps
+ * apps/live_adjustments/bm3_profiles.js (MIT License, Copyright (c) 2026 cauliflowermossgrape): there the map switch
+ * is at the block + 0x006. Protocol address metadata only; a listed build is not a compatibility certification.
  *
  *   MARKER   where bootmod3 keeps its marker ("BM3_" ... the ROM token), 255 bytes
  *   BLOCKS   [{ base, roms }]: a build's control block starts at base

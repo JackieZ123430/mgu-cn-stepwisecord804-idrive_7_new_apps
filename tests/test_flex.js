@@ -312,6 +312,15 @@ test('bm3find: no marker, an unknown build, a DME that refuses: said, nothing fo
     st = await new Bm3Finder(() => Promise.resolve([0x7F, 0x23, 0x31]), { fs: memFs(), file: '/x' }).scan(10);
     ok(/refuses memory reads/.test(st.why), st.why);
 });
+test('bm3 memory table: the JSON checks out; its README and Flex Fuel\'s build list are made from it', () => {
+    const { validate } = require(path.join(__dirname, '..', 'tools', 'bm3_table'));
+    const d = JSON.parse(require('fs').readFileSync(path.join(__dirname, '..', 'docs', 'bm3-memory', 'bm3-memory.json'), 'utf8'));
+    eq(validate(d), []);
+    const r = require('child_process').spawnSync(process.execPath, [path.join(__dirname, '..', 'tools', 'bm3_table.js'), '--check'], { encoding: 'utf8' });
+    eq(r.status, 0, (r.stderr || '') + (r.stdout || ''));
+    eq(validate(Object.assign({}, d, { fields: [{ offset: '0x29', size: 1, type: 'u8', name: 'x', families: ['MG1'], status: 'candidate', source: 's' }] })).length, 1,
+        'a candidate without builds and what was seen is refused');
+});
 test('plan: reaches the target (60 l tank, 24 l at E49 -> E30 with E85 and E10)', () => {
     const p = plan({ tank: 60, nowL: 24, nowE: 49, target: 30, e85: 85, pump: 10 });
     eq([p.room, p.e85L, p.pumpL, p.result, p.reachable], [36, 3.5, 32.5, 30, true]);
