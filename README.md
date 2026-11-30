@@ -88,6 +88,9 @@ Fuel looks for E% in that block, **only reading**:
    **exactly one** place moves like a sensor reading, staying within 2.5 % of your gauge value, the app takes
    it, switches to *Auto* and reads it from then on: no tap, no fill-up. Settings never move. If two or more
    places move, it waits. A fill-up's value, or your pick, decides.
+   **Not confirmed yet:** on the one car tried (2022 G20, build R4C9L8S02) it took `+0x096`, which flips
+   between 9 and 10 while driving, while bootmod3's *Flex Ethanol % (Main)* showed 10 (a steady `+0x029` reads
+   10 too). The next fill-up with E85 tells which one follows the fuel.
 4. **Or pick it yourself:** the **Find** page lists the candidates, likeliest first, with their value right now.
    They're re-read every few seconds while the app is open: a live value (a sensor's reading wobbles a
    little) is marked, settings never move, and one that strays far from your gauge value during that drive is
@@ -121,8 +124,9 @@ fuel has mixed. The Source page keeps showing what the DME answers, in case a tu
 filling one of them.
 
 **Safety.** It only reads. Requests go through the kit's `readonly-diag.js`, which refuses anything
-but reading requests before they leave the head unit: no writes, no sessions, no memory access. It
-asks only while its screen is shown, every 5 s by default, and stops at once on *Stop all*.
+but reading requests before they leave the head unit: no writes, no sessions, and memory reads (UDS `23`)
+only inside bootmod3's marker and its known control blocks, at most 64 bytes at a time. It asks only
+while its screen is shown, every 5 s by default, and stops at once on *Stop all*.
 **Close the app while flashing the DME.** History is kept in the app's data folder only while the
 app is open.
 

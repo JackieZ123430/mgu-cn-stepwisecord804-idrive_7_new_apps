@@ -78,7 +78,7 @@ function check(target, sid, data, functional, memory) {
         // 23 14 <4-byte address> <1-byte size>, wholly inside one listed entry of that unit, no bigger than its piece
         const a = data.length === 6 && data[0] === ALFID ? ((data[1] << 24) | (data[2] << 16) | (data[3] << 8) | data[4]) >>> 0 : null, n = data[5];
         if (functional || a === null || !(n >= 1) || !(memory || []).some((m) => m.target === target && a >= m.from && a + n <= m.to && n <= m.piece)) {
-            throw new Error('read-only: 23 only inside the memory listed when the link was made');
+            throw new Error('read-only: service ' + show(sid) + ' is not allowed (23 only inside the memory listed when the link was made)');
         }
         return;
     }
