@@ -28,11 +28,11 @@ Offsets are from the control block. **confirmed**: used by published code on car
 |---|---|---|---|---|---|---|---|---|
 | `+0x006` | 1 | u8 | Active map slot (Map switching writes [slot, 0x01] here (0x006 and 0x007), then reads 0x006 back.) | map - 1 (0 = map 1 .. 3 = map 4) | MEVD17, MG1 | confirmed |  | BM3 Live (ezl0l), Live Adjustments |
 | `+0x007` | 1 | u8 | Map switch request (Written as 0x01 with the slot.) | 1 = switch to the slot at 0x006 | MEVD17, MG1 | confirmed |  | BM3 Live (ezl0l), Live Adjustments |
-| `+0x029` | 1 | u8 | Flex Ethanol % (Main)? | % | MG1 | candidate | R4C9L8S02: 10 on a 2022 G20 (MG1CS201) while bootmod3's "Flex Ethanol % (Main)" showed 10; steady | Flex Fuel app (this repository), read-only |
+| `+0x029` | 1 | u8 | unknown (reads 10) | % | MG1 | candidate | R4C9L8S02: a steady 10 on the same car (matched bootmod3's Flex Ethanol % (Main) at the time, but never moved); likely a setting, not the ethanol value | Flex Fuel app (this repository), read-only |
 | `+0x032` | 2 | u16 / 100 | unknown (reads like an ethanol %) | %? | MG1 | candidate | R4C9L8S02: 9.20 (920) on the same car; steady; the same value as 0x07A | Flex Fuel app (this repository), read-only |
 | `+0x039` | 1 | u8 | Flex fuel temperature? | °C | MG1 | likely | R4C9L8S02: 27 while the Flex Fuel Kit app showed about 80 °F (27 °C) | Flex Fuel app (this repository), read-only |
 | `+0x07A` | 2 | u16 / 100 | unknown (reads like an ethanol %) | %? | MG1 | candidate | R4C9L8S02: 9.20 (920), the same as 0x032; steady | Flex Fuel app (this repository), read-only |
-| `+0x096` | 1 | u8 | Flex Ethanol %? | % | MG1 | candidate | R4C9L8S02: flips between 9 and 10 while driving (the fuel at about E9.5?), bootmod3 showing 10 | Flex Fuel app (this repository), read-only |
+| `+0x096` | 1 | u8 | Flex Ethanol % (Main) | % | MG1 | likely | R4C9L8S02: E% as a whole number: flips between 9 and 10 while driving, as the car's flex fuel reading (about E9-10) does; the car's owner rates it high confidence. Not yet seen to follow an E85 fill-up (then: confirmed) | Flex Fuel app (this repository), read-only |
 | `+0x099` | 1 | u8 | Burbles on | 0 off, 1 on | MEVD17, MG1 | confirmed |  | BM3 Live (ezl0l), Live Adjustments |
 | `+0x100` | 24 | s8[24] | Burble timing table (KF_DZWMIN_SPORT_SOT) | raw = -(aggression x 2): aggression 0-12 in 0.5 steps | MG1 | confirmed |  | BM3 Live (ezl0l), Live Adjustments |
 | `+0x116` | 24 | s8[24] | Burble timing table (KF_DZWMIN_SPORT_SOT) | raw = -(aggression x 2) | MEVD17 | confirmed |  | BM3 Live (ezl0l), Live Adjustments |

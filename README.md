@@ -88,9 +88,9 @@ Fuel looks for E% in that block, **only reading**:
    **exactly one** place moves like a sensor reading, staying within 2.5 % of your gauge value, the app takes
    it, switches to *Auto* and reads it from then on: no tap, no fill-up. Settings never move. If two or more
    places move, it waits. A fill-up's value, or your pick, decides.
-   **Not confirmed yet:** on the one car tried (2022 G20, build R4C9L8S02) it took `+0x096`, which flips
-   between 9 and 10 while driving, while bootmod3's *Flex Ethanol % (Main)* showed 10 (a steady `+0x029` reads
-   10 too). The next fill-up with E85 tells which one follows the fuel.
+   On the one car tried (2022 G20, build R4C9L8S02) it took `+0x096`: a whole-number E% that flips between 9
+   and 10 while driving, as the car's flex reading (about E9-10) does. The owner rates it **high confidence**;
+   it isn't yet confirmed through an E85 fill-up (a steady `+0x029` reading 10 is likely a setting).
 4. **Or pick it yourself:** the **Find** page lists the candidates, likeliest first, with their value right now.
    They're re-read every few seconds while the app is open: a live value (a sensor's reading wobbles a
    little) is marked, settings never move, and one that strays far from your gauge value during that drive is

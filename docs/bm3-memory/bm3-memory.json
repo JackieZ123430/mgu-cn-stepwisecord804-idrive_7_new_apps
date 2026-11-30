@@ -278,7 +278,7 @@
       "offset": "0x029",
       "size": 1,
       "type": "u8",
-      "name": "Flex Ethanol % (Main)?",
+      "name": "unknown (reads 10)",
       "unit": "%",
       "families": [
         "MG1"
@@ -287,7 +287,7 @@
       "builds": [
         "R4C9L8S02"
       ],
-      "seen": "10 on a 2022 G20 (MG1CS201) while bootmod3's \"Flex Ethanol % (Main)\" showed 10; steady",
+      "seen": "a steady 10 on the same car (matched bootmod3's Flex Ethanol % (Main) at the time, but never moved); likely a setting, not the ethanol value",
       "source": "Flex Fuel app (this repository), read-only"
     },
     {
@@ -342,16 +342,16 @@
       "offset": "0x096",
       "size": 1,
       "type": "u8",
-      "name": "Flex Ethanol %?",
+      "name": "Flex Ethanol % (Main)",
       "unit": "%",
       "families": [
         "MG1"
       ],
-      "status": "candidate",
+      "status": "likely",
       "builds": [
         "R4C9L8S02"
       ],
-      "seen": "flips between 9 and 10 while driving (the fuel at about E9.5?), bootmod3 showing 10",
+      "seen": "E% as a whole number: flips between 9 and 10 while driving, as the car's flex fuel reading (about E9-10) does; the car's owner rates it high confidence. Not yet seen to follow an E85 fill-up (then: confirmed)",
       "source": "Flex Fuel app (this repository), read-only"
     }
   ]
