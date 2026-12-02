@@ -267,16 +267,22 @@ few seconds the first time. Should the cluster ever refuse the compressed pictur
 size instead (and the Design page's log says so). The compression follows cluster-render's own ETC2 tool (its
 blocks decode exactly as that tool's do, `tests/test_cluster.js`).
 
-- **Circuit:** one large rev counter with a metal bezel, the speed, unit and gear in a silver-ringed disc, red
-  from the redline, and shift lights inside the numbers that turn green, orange, then red as the revs climb;
-  a *Driving data* panel (the time, range, fuel, engine state, odometer in a red-edged box); power and torque
-  rings; coolant and fuel scales at the edges; oil and coolant bars, time and outside temperature along the
-  bottom; a faint carbon weave behind it all. 31 layers.
-- **Tri-dial:** three round dials. The speedometer (odometer, range, time, outside temperature in it) on the
-  left. A yellow rev counter in the middle, with fine circular lines, red 7 and 8, a black centre with a
-  honeycomb, the speed in a yellow frame and the gear in a box below. A vehicle-data dial on the right: a
-  coolant arc on top, a *Vehicle* header, coolant, oil, fuel, torque and power bars, and a fuel arc with the
-  range below. 31 layers.
+- **Circuit:** measured off its photo: one large rev counter scaled 1 to 10 (as the photo; ticks every 200), with
+  a brushed face and silver rim, the speed, unit and gear in a black disc inside a grey ring, red from your *Red
+  from* setting (set it to 8600 for exactly the photo's red block; 7000 suits a B58), and shift lights that turn
+  green then orange in wide blocks behind the numbers as the revs climb; *Driving data* on the left (the time by a
+  stopwatch, range, fuel, engine state, the odometer in a red-edged box, thin separators); power and torque in
+  dark wells with knurled rings and red arcs on the right; a floor grid in perspective; the dark bottom strip with
+  slanted ends over the dial's foot, segmented oil and coolant bars, the time and outside temperature. Where the
+  photo shows lap times, a song or phone signal, which the car doesn't report, it shows live values instead. 30
+  layers.
+- **Tri-dial:** measured off its photo: a speedometer to 300 (fine ticks, thin numbers, a short red needle near
+  the rim; odometer, range, time and outside temperature in it) on the left; the yellow rev counter in the middle
+  with fine circular lines, olive numbers with 7 and 8 in red, red ticks from 7, white ticks round the rim, a
+  black centre with the speed in a yellow box over a honeycomb band, *km/h* between two lines, the gear in a
+  white-edged box below; a vehicle dial on the right (a coolant arc, a *Vehicle* header with its red line,
+  coolant, oil, fuel, torque and power bars with their values after them, and a fuel arc with the range). 30
+  layers.
 
 `tools/make_designs.js` writes both (their tick rings, textures and number positions are computed).
 
