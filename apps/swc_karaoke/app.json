@@ -1,0 +1,47 @@
+{
+  "id": "swc_karaoke",
+  "title": "Karaoke",
+  "description": "The words of the song that plays, line by line in time with it: synced lyrics from LRCLIB, kept on the head unit. Shows the lyrics while the car is stopped (setting). Reads the head unit's media state only",
+  "version": "0.1.0",
+  "vendor": "custom",
+  "license": "GPL-3.0-or-later",
+  "loggingId": "OAN5",
+  "iconGlyph": "MIC",
+  "mguHmi": ["ID7"],
+  "requires": { "idrive7-renderd": "2.1.7" },
+  "signals": {
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "statusCarSpeed2": "rs"
+    },
+    "de.bmw.infotainment.hmi.hmimediastate.HmiMediaState": {
+      "_optional": "the song that plays (without it: the demo song, and the Services page to find another way)",
+      "_instances": "HMI_CID",
+      "playerMetadata": "rs"
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "Karaoke",
+      "buttons": [
+        ["BTN_PAGE", "Next page"],
+        ["BTN_EARLIER", "Lyrics earlier (0.5 s)"],
+        ["BTN_LATER", "Lyrics later (0.5 s)"],
+        ["BTN_RESTART", "Song restarted (count from 0)"],
+        ["BTN_SETTINGS", "Settings"]
+      ]
+    }
+  ],
+  "settings": [
+    {"key": "parkedOnly", "label": "Parked only (lyrics hidden while driving)", "type": "bool", "default": true},
+    {"key": "theme", "label": "Colour theme", "type": "choice", "default": "m_tricolour",
+     "options": [["m_red", "M Red"], ["m_tricolour", "M Tricolour"], ["ice", "Ice White"], ["amber", "Night Amber"]]},
+    {"key": "layout", "label": "Screen layout", "type": "choice", "default": "full",
+     "options": [["full", "Full screen"], ["standard", "Standard"]]},
+    {"key": "renderer", "label": "Renderer", "type": "choice", "default": "auto",
+     "options": [["auto", "GPU 60 fps (default)"], ["software", "Software"]]},
+    {"key": "demo", "label": "Demo song", "type": "choice", "default": "auto",
+     "options": [["auto", "Auto (when the car's media state isn't there)"], ["on", "Always"], ["off", "Never"]]}
+  ]
+}

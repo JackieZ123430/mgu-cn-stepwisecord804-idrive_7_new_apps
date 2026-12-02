@@ -7,6 +7,7 @@ Apps for the BMW iDrive 7 head unit (MGU), meant to be installed through the
 |---|---|---|
 | [Flex Fuel](#flex-fuel) | `swc_flex` | ethanol content (E%) from a flex fuel kit, fill-up planner, history. Runs in the emulator; **not run on a car yet** |
 | [Cluster](#cluster) | `swc_cluster` | your own gauges on the instrument cluster, in designs you make with the [Cluster designer](#designs) (Sport 3D, Sport, Cockpit, Classic, Track built in), with the phone's map from Maps on cluster in a map window; needles animated by the cluster and pointed ahead to keep up with the factory ones. Previewed on a computer; **not run on a car yet** |
+| [Karaoke](#karaoke) | `swc_karaoke` | the words of the song that plays, line by line in time with it (synced lyrics from LRCLIB), while the car is stopped. Previewed on a computer; **not run on a car yet**: the first run finds out whether the head unit gives the song's details and reaches the internet |
 | [Task Manager](#task-manager) | `swc_tasks` | what uses the head unit's processor and memory, per process and per service or app: CPU now, on average, at its peak; a report to photograph as QR codes. Read only. Checked on a computer's `/proc`; **not run on a car yet** |
 
 The app kit in `kit/` and the install scripts in `deploy/` are copied from
@@ -343,6 +344,48 @@ slows down a process, and sends nothing to the car. If the head unit hides other
 On the car, check that other processes are visible, and that apps are named (else they show as
 `app <uid>`).
 
+## Karaoke
+
+![Karaoke's Lyrics page, previewed on a computer with its demo song](docs/preview-swc_karaoke.png)
+
+*The Lyrics page, previewed on a computer with the app's own made-up demo song.*
+
+The words of the song that plays, line by line, in time with it. Three pages:
+
+- **Lyrics:** the line being sung, big (a long one on two lines), with a bar for how far into it the song is;
+  the line before, dimmed, and the next two. Before the first line, a countdown.
+- **Song:** what the car says is playing (title, artist, album, length, position, playing or paused), every
+  value it sent as it sent it, where the lyrics came from, and whether the head unit reached the internet.
+- **Services:** the head unit's media services from its interface catalog, with their fields. This is for
+  finding the song's details if the first guess doesn't answer. Scroll it with a finger or the controller.
+
+**The song** comes from the head unit's media state (`HmiMediaState.playerMetadata`, instance `HMI_CID`),
+read only. Its layout isn't documented, so `nowplaying.js` takes whatever it sends apart and picks the title,
+artist, album, length, position and play state by the names they come under. An install on a car without it
+still works: the demo song plays, and the Services page shows what else there is.
+
+**The lyrics** come from [LRCLIB](https://lrclib.net), a free, open database of synced lyrics (no account or
+key). One request per song, with only its title, artist, album and length; then the lyrics are kept on the
+head unit. Synced lyrics show line by line; plain ones (no times) are spread over the song and marked
+*timing approximate*. A song LRCLIB doesn't have is asked about again after a day. No lyrics are kept in this
+repository: the demo song's words are written for the app, and the tests use made-up lines.
+
+**Timing.** From the position the car gives, if it gives one; else counted from when the song started.
+**Lyrics earlier** and **Lyrics later** (bar buttons) move them by 0.5 s for this song, and **Song restarted**
+starts the count again.
+
+**Parked only** (setting, on by default): while the car moves, only the song's title shows, not the lyrics.
+Speed comes from `Vehicle2.statusCarSpeed2`, as in the kit's games.
+
+**Not run on a car yet.** Two things only a car can answer, and both show on the **Song** page:
+
+1. **Does the head unit give the song's details?** *Media state* should say *answering*, and the right panel
+   lists what it sent. If it says *not available*, or the title stays empty, open **Services** and photograph
+   the list: the song is in one of those services under another name.
+2. **Can apps reach the internet?** *Internet* should say *reached LRCLIB* after the first song. If it says
+   *not reached*, the head unit doesn't let apps out. Lyrics would then have to come another way, such as
+   files on the head unit or the phone.
+
 ---
 
 ## How iDrive 7 apps work (from the reference repositories)
@@ -452,6 +495,7 @@ node tests/test_apps.js               # every app in apps/ (or name one: node te
 node tests/test_flex.js               # Flex Fuel's logic against a fake DME, the fill-up maths, the history
 node tests/test_cluster.js            # Cluster: predictor, needles, when it shows, the client against a fake cluster-render
 node tests/test_tasks.js              # Task Manager: reading /proc, CPU now / average / peak per process and service, against a made-up /proc
+node tests/test_karaoke.js            # Karaoke: LRC, the song's clock, the media state's picks, LRCLIB (a stand-in) and the cache
 ```
 
 For each app it checks `app.json` (id and prefix, a free `loggingId`, version, `mguHmi`, the
@@ -468,12 +512,12 @@ here with "Cannot find module 'apps/...'". That's expected.
 ## Next steps
 
 1. **Try the apps on the car:** Flex Fuel (ignition on, its Source page), Cluster (with cluster-render
-   from `robertnisipeanu/idrive-apps`; the latency test to tune the look-ahead) and Task Manager (its
-   Report page after a drive).
+   from `robertnisipeanu/idrive-apps`; the latency test to tune the look-ahead), Task Manager (its
+   Report page after a drive) and Karaoke (its Song page with a song playing).
 2. **A new app**: a folder `apps/swc_<name>/` with `app.json` and `main.js` (section 6 of the
    [kit's README](https://github.com/cauliflowermossgrape/idrive7-apps#6-writing-your-own-app) has a
    minimal example), a new `id`, `title`,
-   `loggingId` (`OAN5`, ...) and its own `icon.png` (`node kit/tools/make_icon.js <glyph> apps/<id>/icon.png`:
+   `loggingId` (`OAN6`, ...) and its own `icon.png` (`node kit/tools/make_icon.js <glyph> apps/<id>/icon.png`:
    the car's build doesn't download the icon tool).
 3. **Extract `oap-sdk` from your car** and build an installable package, or add this repository
    as a Store source and let the car build it.
