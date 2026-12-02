@@ -7,7 +7,7 @@ Apps for the BMW iDrive 7 head unit (MGU), meant to be installed through the
 |---|---|---|
 | [Flex Fuel](#flex-fuel) | `swc_flex` | ethanol content (E%) from a flex fuel kit, fill-up planner, history. Runs in the emulator; **not run on a car yet** |
 | [Cluster](#cluster) | `swc_cluster` | your own gauges on the instrument cluster, in designs you make with the [Cluster designer](#designs) (Sport 3D, Sport, Cockpit, Classic, Track built in), with the phone's map from Maps on cluster in a map window; needles animated by the cluster and pointed ahead to keep up with the factory ones. Previewed on a computer; **not run on a car yet** |
-| [Karaoke](#karaoke) | `swc_karaoke` | the words of the song that plays, line by line in time with it (synced lyrics from LRCLIB), while the car is stopped. Previewed on a computer; **not run on a car yet**: the first run finds out whether the head unit gives the song's details and reaches the internet |
+| [Karaoke](#karaoke) | `swc_karaoke` | the words of the song that plays, line by line in time with it (synced lyrics from LRCLIB), while the car is stopped. Previewed on a computer; **not run on a car yet**: the first run finds out whether the head unit gives the song's details. Lyrics need internet: your phone's, through the Store's Internet uplink |
 | [Task Manager](#task-manager) | `swc_tasks` | what uses the head unit's processor and memory, per process and per service or app: CPU now, on average, at its peak; a report to photograph as QR codes. Read only. Checked on a computer's `/proc`; **not run on a car yet** |
 
 The app kit in `kit/` and the install scripts in `deploy/` are copied from
@@ -377,14 +377,32 @@ starts the count again.
 **Parked only** (setting, on by default): while the car moves, only the song's title shows, not the lyrics.
 Speed comes from `Vehicle2.statusCarSpeed2`, as in the kit's games.
 
+**Internet from your phone.** The head unit doesn't let apps out to the internet by itself, and Android Auto
+and CarPlay don't share the phone's internet with it. The MGU Store's **Internet uplink** (mgu-uplink) does,
+for the apps that ask for it. Karaoke asks (`"internet": true` in its `app.json`, which the build writes into
+its package as `"mguInternet": true`). Once the uplink is installed (the Store: its *Internet uplink* row),
+connect one of these:
+
+- **Your phone's hotspot over Wi-Fi:** turn the hotspot on, then in the Store go to Settings → **Wi-Fi**,
+  **Use Wi-Fi**, and join it. Wireless Android Auto and CarPlay keep working beside it.
+- **An Android phone over USB:** plug it in and turn on Settings → Network → Hotspot & tethering →
+  **USB tethering**. While the phone tethers, it isn't an Android Auto device on that cable, so use this with
+  wireless Android Auto, or not at all with wired.
+- **An iPhone** with Personal Hotspot on (tap **Trust**), or a USB LTE stick.
+
+The Store shows *Online* once connected. Karaoke's **Song** page shows the uplink (*Uplink*: online and over
+what) and whether LRCLIB answered (*Internet*). Only Karaoke and the Store's updater go out this way, not the
+rest of the head unit. Karaoke looks lrclib.net up through the uplink's DNS servers (from the lease it gets,
+`data/uplink.json`), because the head unit's own lookup doesn't reach the internet.
+
 **Not run on a car yet.** Two things only a car can answer, and both show on the **Song** page:
 
 1. **Does the head unit give the song's details?** *Media state* should say *answering*, and the right panel
    lists what it sent. If it says *not available*, or the title stays empty, open **Services** and photograph
    the list: the song is in one of those services under another name.
-2. **Can apps reach the internet?** *Internet* should say *reached LRCLIB* after the first song. If it says
-   *not reached*, the head unit doesn't let apps out. Lyrics would then have to come another way, such as
-   files on the head unit or the phone.
+2. **Does the internet get through?** With the uplink online (*Uplink* says *online*), *Internet* should
+   say *reached LRCLIB* after the first song. If it says *not reached*, photograph the page: the reason is on
+   it.
 
 ---
 

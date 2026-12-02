@@ -11,3 +11,5 @@ Local changes:
   fixed when the link is made: at most 12 entries, each to one unit, an exact read (1-8 bytes) or a range (at
   most 4 KB, read at most 64 bytes at a time); check() allows 23 only inside those. Without the list nothing
   changes. (Flex Fuel reads bootmod3's marker, its control block and its ethanol RAM channel with it.)
+- kit/tools/build.py: app.json "internet": true writes "mguInternet": true into the package.json (the Store's internet
+  uplink, mgu-uplink, lets such an app out to the internet).

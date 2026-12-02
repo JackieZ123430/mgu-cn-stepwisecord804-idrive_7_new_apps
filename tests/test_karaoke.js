@@ -13,7 +13,8 @@ const path = require('path');
 const APP = path.join(__dirname, '..', 'apps', 'swc_karaoke');
 const lrc = require(path.join(APP, 'lrc'));
 const { read, SongClock } = require(path.join(APP, 'nowplaying'));
-const { Lyrics, best, norm } = require(path.join(APP, 'lyrics'));
+const { Lyrics, best, norm, uplink, lease } = require(path.join(APP, 'lyrics'));
+const { spawnSync } = require('child_process');
 const catalog = require(path.join(APP, 'catalog'));
 
 let failures = 0;
@@ -169,6 +170,27 @@ test('catalog: the media services, their instances and fields; none: says why', 
     eq(m.list[0].methods, ['next']);
     const none = catalog.media(path.join(tmp(), 'missing.json'));
     eq([none.ok, none.why], [false, 'no interface catalog here']);
+});
+
+test('uplink: not installed; online over a phone; searching; the app\'s lease (its DNS servers) or none', () => {
+    eq(uplink({ status: path.join(tmp(), 'none.json') }).installed, false);
+    const d = tmp(), st = path.join(d, 'status.json');
+    fs.writeFileSync(st, JSON.stringify({ device: { kind: 'rndis', name: 'Google Pixel' }, state: 'online', error: null }));
+    eq(uplink({ status: st }), { installed: true, state: 'online', device: 'phone over USB (Google Pixel)', why: '' });
+    fs.writeFileSync(st, JSON.stringify({ device: null, state: 'searching', error: null }));
+    eq(uplink({ status: st }).state, 'searching');
+    eq(lease(d), null, 'no lease: offline or not let out');
+    fs.writeFileSync(path.join(d, 'uplink.json'), JSON.stringify({ interface: 'vethuplink', ip: '192.168.42.20', dns: ['192.168.42.129'] }));
+    eq(lease(d).dns, ['192.168.42.129']);
+});
+test('build: app.json "internet": true puts "mguInternet": true in the package (the Store\'s uplink lets it out)', () => {
+    const root = path.join(__dirname, '..');
+    const r = spawnSync(process.platform === 'win32' ? 'python' : 'python3', ['kit/tools/build.py', 'swc_karaoke', '--preview-only'], { cwd: root, encoding: 'utf8' });
+    eq(r.status, 0, 'build: ' + r.stderr);
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'dist', 'swc_karaoke', 'source', 'package.json'), 'utf8'));
+    eq(pkg.mguInternet, true);
+    const flex = JSON.parse(fs.readFileSync(path.join(root, 'apps', 'swc_flex', 'app.json'), 'utf8'));
+    ok(flex.internet === undefined, 'an app without it stays offline');
 });
 
 (async () => {

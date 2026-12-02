@@ -1,14 +1,15 @@
 {
   "id": "swc_karaoke",
   "title": "Karaoke",
-  "description": "The words of the song that plays, line by line in time with it: synced lyrics from LRCLIB, kept on the head unit. Shows the lyrics while the car is stopped (setting). Reads the head unit's media state only",
-  "version": "0.1.0",
+  "description": "The words of the song that plays, line by line in time with it: synced lyrics from LRCLIB, kept on the head unit. Shows the lyrics while the car is stopped (setting). Reads the head unit's media state only. The lyrics need internet: the Store's Internet uplink with your phone's hotspot or USB tethering",
+  "version": "0.2.0",
   "vendor": "custom",
   "license": "GPL-3.0-or-later",
   "loggingId": "OAN5",
   "iconGlyph": "MIC",
   "mguHmi": ["ID7"],
   "requires": { "idrive7-renderd": "2.1.7" },
+  "internet": true,
   "signals": {
     "de.bmw.infotainment.vehicle.Vehicle2": {
       "statusCarSpeed2": "rs"

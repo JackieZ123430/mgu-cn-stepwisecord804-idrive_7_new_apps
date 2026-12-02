@@ -23,7 +23,7 @@ const G = require('./kit/gauges');
 const { withAlpha } = require('./kit/canvas');
 const lrc = require('./lrc');
 const { read, SongClock } = require('./nowplaying');
-const { Lyrics } = require('./lyrics');
+const { Lyrics, uplink } = require('./lyrics');
 const catalog = require('./catalog');
 const parkedWatch = require('./kit/parked').watch;
 
@@ -75,7 +75,7 @@ mgu.run({
     async start(ctx) {
         const { ui, settings, log } = ctx;
         const parked = parkedWatch(ctx, log);
-        const lyrics = new Lyrics({ dir: path.join(ctx.dataDir, 'lyrics'), log });
+        const lyrics = new Lyrics({ dir: path.join(ctx.dataDir, 'lyrics'), dataDir: ctx.dataDir, log });
 
         /* ---------- the song ---------- */
         const clock = new SongClock();
@@ -152,7 +152,14 @@ mgu.run({
             if (moving) return say(sg.title, 'Lyrics show while the car is stopped (setting: Parked only)');
             if (n.state === 'looking') return say('Looking for the lyrics...', '');
             if (n.state === 'instrumental') return say('Instrumental', 'No words in this one');
-            if (n.state === 'error') return say('No lyrics', n.why || 'LRCLIB not reached');
+            if (n.state === 'error') {
+                const u = uplink();
+                if (lyrics.net.ok === false && u.state !== 'online') {
+                    return say('No internet for the lyrics', u.installed ? 'Connect your phone: hotspot over Wi-Fi or USB tethering (the Store: Internet uplink, ' + u.state + ')'
+                        : 'Install the Store\'s Internet uplink, then share your phone\'s internet (Song page)');
+                }
+                return say('No lyrics', n.why || 'LRCLIB not reached');
+            }
             if (!n.lines.length) return say('No lyrics found', 'LRCLIB has none for this song');
 
             const i = lrc.at(n.lines, n.s), cur = i >= 0 ? n.lines[i] : null;
@@ -205,7 +212,9 @@ mgu.run({
             row('Lyrics', !song || !song.title ? '-' : lstate + (found.source ? ' (' + found.source + ')' : ''), G.TOP + 334);
             const net = lyrics.net;
             row('Internet', net.ok === null ? 'not tried yet' : (net.ok ? 'reached LRCLIB' : 'not reached: ' + net.why) + ', ' + ago(Date.now() - net.at), G.TOP + 368, net.ok === false ? t.warn : t.text);
-            if (demo()) cv.text('Demo: a made-up song plays (setting Demo song)', 48, G.TOP + 410, 17, t.warn);
+            const u = uplink();
+            row('Uplink', !u.installed ? u.why : u.state + (u.device ? ', ' + u.device : '') + (u.why ? ': ' + u.why : ''), G.TOP + 402, u.state === 'online' ? t.text : t.warn);
+            if (demo()) cv.text('Demo: a made-up song plays (setting Demo song)', 48, G.TOP + 440, 17, t.warn);
             // every value the car sent, as it sent it
             G.panel(cv, t, 800, G.TOP, 776, bottom - G.TOP - 8, 'The media state as sent');
             const fields = (song && song.fields) || [];

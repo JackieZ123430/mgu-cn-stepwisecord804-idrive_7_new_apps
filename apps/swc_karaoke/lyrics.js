@@ -9,6 +9,14 @@
  *       -> { state: 'synced' | 'plain' | 'instrumental' | 'none' | 'error', lines, source, why }
  *          lines: lrc.js lines (synced: times from the lyrics; plain: no times, the page spreads them)
  *   L.net   { ok, at, why }: the last request to LRCLIB, for the Song page
+ *   uplink(opts?) -> the Store's internet uplink (mgu-uplink) as the Song page says it: { installed, state, device, why }
+ *
+ * The internet: through the Store's internet uplink (mgu-uplink: a phone's hotspot over Wi-Fi, an Android phone's
+ * USB tethering, an iPhone, a USB LTE stick), which lets this app out because app.json says "internet": true. The
+ * head unit's own name lookup doesn't reach the internet, so lrclib.net is looked up through the DNS servers of
+ * the uplink's lease (<data>/uplink.json, which mgu-uplink writes for the app while online), then connected to by
+ * its address, with its name for the certificate. Without a lease: the head unit's own lookup (it may have
+ * internet of its own).
  *
  * What goes out: only the song's title, artist, album and length, to lrclib.net, once per song (then the cache;
  * a song not found is asked again after a day). Nothing about the car or the driver; a generic User-Agent.
@@ -28,11 +36,32 @@ const TIMEOUT_MS = 8000;
 const RETRY_MISS_MS = 24 * 3600 * 1000;
 const RETRY_ERROR_MS = 60 * 1000;
 
+const UPLINK_STATUS = '/run/mgu-uplink/status.json';
+
+/** The uplink's lease for this app ({ dns: [...], ... }), or null: not installed, offline, or not let out. */
+function lease(dataDir) {
+    try { const l = JSON.parse(fs.readFileSync(path.join(dataDir, 'uplink.json'), 'utf8')); return l && Array.isArray(l.dns) && l.dns.length ? l : null; } catch (e) { return null; }
+}
+
+/** lrclib.net's address: through the lease's DNS servers when there is a lease, else the head unit's lookup. */
+function resolve(dataDir) {
+    const dns = require('dns');
+    const l = dataDir ? lease(dataDir) : null;
+    return new Promise((res, rej) => {
+        if (l && dns.Resolver) {
+            const r = new dns.Resolver();
+            try { r.setServers(l.dns); } catch (e) { return rej(e); }
+            return r.resolve4(HOST, (e, a) => (e ? rej(e) : res(a[0])));
+        }
+        dns.lookup(HOST, 4, (e, a) => (e ? rej(e) : res(a)));
+    });
+}
+
 /** GET https://lrclib.net<p> -> { status, body } (Node's https; tests pass their own). */
-function httpsGet(p) {
+function httpsGet(p, dataDir) {
     const https = require('https');
-    return new Promise((resolve, reject) => {
-        const req = https.get({ hostname: HOST, path: p, headers: { 'User-Agent': UA, Accept: 'application/json' } }, (res) => {
+    return resolve(dataDir).then((ip) => new Promise((resolve, reject) => {
+        const req = https.get({ host: ip, servername: HOST, path: p, headers: { Host: HOST, 'User-Agent': UA, Accept: 'application/json' } }, (res) => {
             const chunks = [];
             let size = 0;
             res.on('data', (c) => { size += c.length; if (size < 512 * 1024) chunks.push(c); });
@@ -41,7 +70,19 @@ function httpsGet(p) {
         });
         req.setTimeout(TIMEOUT_MS, () => req.abort());
         req.on('error', reject);
-    });
+    }));
+}
+
+/** The Store's internet uplink, for the Song page: { installed, state, device, why }. */
+function uplink(opts) {
+    const file = (opts && opts.status) || UPLINK_STATUS;
+    let st;
+    try { st = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
+        return { installed: false, state: null, device: '', why: 'not installed (the Store: Internet uplink)' };
+    }
+    const d = st && st.device;
+    const kinds = { wifi: 'Wi-Fi', usb: 'USB adapter', usbecm: 'LTE stick', rndis: 'phone over USB', ncm: 'phone over USB', iphone: 'iPhone', netdev: 'network' };
+    return { installed: true, state: (st && st.state) || 'unknown', device: d ? (kinds[d.kind] || d.kind) + (d.name ? ' (' + d.name + ')' : '') : '', why: (st && st.error) || '' };
 }
 
 const norm = (s) => String(s || '').toLowerCase().replace(/\s*[([].*?(remaster|live|version|edit|mono|stereo|explicit|feat\.?|ft\.?)[^)\]]*[)\]]/g, '')
@@ -50,7 +91,7 @@ const norm = (s) => String(s || '').toLowerCase().replace(/\s*[([].*?(remaster|l
 class Lyrics {
     constructor(opts) {
         this.dir = opts.dir;
-        this.get = opts.get || httpsGet;
+        this.get = opts.get || ((p) => httpsGet(p, opts.dataDir));
         this.log = opts.log || null;
         this.now = opts.now || Date.now;
         this.net = { ok: null, at: 0, why: '' };
@@ -133,4 +174,4 @@ function best(list, song) {
     return same.slice().sort((x, y) => score(x) - score(y))[0];
 }
 
-module.exports = { Lyrics, best, norm, HOST, UA };
+module.exports = { Lyrics, best, norm, uplink, lease, HOST, UA };
