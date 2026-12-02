@@ -288,7 +288,7 @@ class Driver {
         if (this.cr) return;
         const CR = this.o.ClusterRender;
         this.cr = new CR('swc_cluster', this.o.socketPath);
-        this.view = new ClusterView(this.cr, { dir: this.o.dir, log: this.log });
+        this.view = new ClusterView(this.cr, { dir: this.o.dir, cacheDir: this.o.cacheDir, log: this.log });
         this.cr.on('ready', () => { this.log.info('cluster-render: ready (' + this.cr.backend + ', ' + this.cr.targets + ')'); this.sync(); });
         this.cr.on('target', (name, state, holder, reason) => { this.events.target = name + ' ' + state + (reason ? ' (' + reason + ')' : ''); });
         this.cr.on('budget', (cap) => { this.events.budget = cap + ' KB/s'; });

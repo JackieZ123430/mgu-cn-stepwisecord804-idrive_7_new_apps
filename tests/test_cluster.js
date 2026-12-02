@@ -630,6 +630,131 @@ test('client: the real cluster-render client sends the layout, then one animate 
     svc.server.close();
 });
 
+/* ---------- artwork (art2d.js, etc2.js, png.js) ---------- */
+const A = require(path.join(APP, 'art2d'));
+const E = require(path.join(APP, 'etc2'));
+const PNG = require(path.join(APP, 'png'));
+const art = require(path.join(APP, 'art'));
+const { ClusterView } = require(path.join(APP, 'cluster'));
+const PATH0 = { type: 'path', x: 0, y: 0, scale: 1, fill: '#ffffff', fill2: '#00000000', gradient: 'none', angle: 90, mid: 0.5, rule: 'nonzero',
+    stroke: '#00000000', strokeWidth: 0, opacity: 1, glow: 0, glowColor: '#00000000' };
+const pathOf = (o) => Object.assign({}, PATH0, o);
+const alphaAt = (pic, x, y) => pic.px[(y * pic.w + x) * 4 + 3];
+const inkOf = (pic) => { let n = 0; for (let i = 3; i < pic.px.length; i += 4) n += pic.px[i]; return n / 255; };
+test('art2d: a filled rect covers exactly its area; edges half-covered', () => {
+    const pic = A.render([pathOf({ d: 'M 2 2 H 12 V 8 H 2 Z' })], { x: 0, y: 0, w: 16, h: 12 });
+    near(inkOf(pic), 60, 0.01, 'area');
+    const half = A.render([pathOf({ d: 'M 2.5 2 H 12 V 8 H 2.5 Z' })], { x: 0, y: 0, w: 16, h: 12 });
+    near(alphaAt(half, 2, 4), 128, 1, 'a half-covered pixel');
+    eq([alphaAt(pic, 1, 4), alphaAt(pic, 2, 4), alphaAt(pic, 11, 7), alphaAt(pic, 12, 7)], [0, 255, 255, 0]);
+});
+test('art2d: curves and arcs: a circle\'s area within 0.5 %; even-odd makes the hole, non-zero doesn\'t', () => {
+    const c = 'M 30 50 A 20 20 0 1 0 70 50 A 20 20 0 1 0 30 50 Z';
+    near(inkOf(A.render([pathOf({ d: c })], { x: 0, y: 0, w: 100, h: 100 })), Math.PI * 400, Math.PI * 400 * 0.005, 'circle');
+    near(inkOf(A.render([pathOf({ d: 'M 30 50 C 30 38.95 38.95 30 50 30 C 61.05 30 70 38.95 70 50 C 70 61.05 61.05 70 50 70 C 38.95 70 30 61.05 30 50 Z' })], { x: 0, y: 0, w: 100, h: 100 })), Math.PI * 400, Math.PI * 400 * 0.005, 'circle of four Béziers');
+    const ring = 'M 10 10 H 90 V 90 H 10 Z M 30 30 H 70 V 70 H 30 Z';
+    near(inkOf(A.render([pathOf({ d: ring, rule: 'evenodd' })], { x: 0, y: 0, w: 100, h: 100 })), 6400 - 1600, 1, 'even-odd');
+    near(inkOf(A.render([pathOf({ d: ring })], { x: 0, y: 0, w: 100, h: 100 })), 6400, 1, 'non-zero (same winding)');
+    eq(A.flatten('m 10 10 h 5 v 5 h -5 z')[0].pts.slice(0, 6), [10, 10, 15, 10, 15, 15], 'relative commands');
+});
+test('art2d: a stroke is a band of its width; glow spreads past the shape; a gradient runs top to bottom', () => {
+    const line = A.render([pathOf({ d: 'M 10 20 H 90', fill: '#00000000', stroke: '#ffffff', strokeWidth: 4 })], { x: 0, y: 0, w: 100, h: 40 });
+    near(inkOf(line), 80 * 4 + Math.PI * 4, 3, 'line with round ends');
+    const glow = A.render([pathOf({ d: 'M 40 40 H 60 V 60 H 40 Z', glow: 8, glowColor: '#ff000080' })], { x: 0, y: 0, w: 100, h: 100 });
+    ok(alphaAt(glow, 34, 50) > 0 && alphaAt(glow, 20, 50) === 0, 'glow near, not far');
+    const g = A.render([pathOf({ d: 'M 0 0 H 10 V 100 H 0 Z', fill: '#000000', fill2: '#ffffff', gradient: 'linear', angle: 90 })], { x: 0, y: 0, w: 10, h: 100 });
+    ok(g.px[(5 * 10 + 5) * 4] < 30 && g.px[(94 * 10 + 5) * 4] > 225 && Math.abs(g.px[(50 * 10 + 5) * 4] - 128) < 8, 'dark to light');
+    const moved = A.render([pathOf({ d: 'M 0 0 H 10 V 10 H 0 Z', x: 50, y: 20, scale: 2 })], { x: 40, y: 10, w: 40, h: 40 });
+    eq([alphaAt(moved, 10, 10), alphaAt(moved, 29, 29), alphaAt(moved, 30, 30)], [255, 255, 0], 'x, y, scale and the picture\'s own corner');
+});
+test('art2d: labels from the distance-field glyphs: centred where asked, wider for more letters', () => {
+    const o = { atlas: art.load(path.join(APP, 'glyphs-sdf.wad')), chars: L.CHARS, cell: [L.ATLAS.cellW, L.ATLAS.cellH], cols: L.ATLAS.cols, spread: L.SDF_SPREAD };
+    const lab = (text, align) => ({ type: 'label', text, x: 100, y: 50, size: 60, color: '#ffffff', align, font: 'proportional', spacing: 0, slant: 0, weight: 0.5, opacity: 1, glow: 0, glowColor: '#00000000' });
+    const span = (pic) => { let x0 = 1e9, x1 = -1; for (let y = 0; y < pic.h; y++) for (let x = 0; x < pic.w; x++) if (alphaAt(pic, x, y) > 128) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); } return [x0, x1]; };
+    const R = { x: 0, y: 0, w: 200, h: 100 };
+    const c = span(A.render([lab('HH', 'center')], R, o));
+    near((c[0] + c[1]) / 2, 100, 3, 'centred');
+    const l = span(A.render([lab('HH', 'left')], R, o));
+    ok(l[0] >= 100 && l[0] < 110, 'left: starts at x: ' + l[0]);
+    ok(inkOf(A.render([lab('HHHH', 'center')], R, o)) > 1.8 * inkOf(A.render([lab('HH', 'center')], R, o)), 'more letters, more ink');
+});
+test('etc2: decodes cluster-render\'s reference encoder\'s blocks exactly; its own round trip close to the picture', () => {
+    const hex = (s) => new Uint8Array(Buffer.from(s, 'hex'));
+    const src = hex('00c828ff1ec85aff3cc85aff5ac828ff78c85aff465e2a78545e12780000000005b45aff23b45aff41b428ff5fb45aff7db45aff4854127857542a78000000000aa05aff28a028ff46a05aff64a05aff82a028ff4b4b2a78594b2a78000000000f8c28ff2d8c5aff4b8c5aff698c28ff878c5aff4d412a785b4112780000000014785aff32785aff507828ff6e785aff8c785aff503812785e382a780000000019645aff376428ff55645aff73645aff916428ff522f2a78602f2a78000000001e5028ff3c505aff5a505aff785028ff96505aff54252a786225127800000000233c5aff413c5aff5f3c28ff7d3c5aff9b3c5aff571c1278651c2a7800000000'), ref = hex('ff1d92492492492415aa44208e49eb3886edfff0000006db628d38cbfff0fcc8ff1d92492492492426554424490c385586edfff0000006db78543857fff0f331'), refDec = hex('0ca53fff22bb55ff5db24cff57ac46ff84ad5aff426b1878426b18780022000016af49ff22bb55ff4da23cff5db24cff84ad5aff426b1878426b18780022000016af49ff0ca53fff53a842ff5db24cff7c7c42ff56561c7856561c7856561c00009933ff16af49ff4da23cff4da23cff909056ff56561c7856561c7856561c00336655ff336655ff61503fff776655ff986f56ff5e351c785e351c785e351c00275a49ff275a49ff6b5a49ff776655ff845b42ff5e351c785e351c785e351c00114433ff336655ff6b5a49ff61503fff934951ff63192178631921782b0000001d503fff275a49ff554433ff6b5a49ff934951ff63192178631921782b000000');
+    eq(Array.from(E.decode(ref, 8, 8)), Array.from(refDec), 'the reference blocks, decoded as its decoder does');
+    const mine = E.decode(E.encode(src, 8, 8), 8, 8);
+    let se = 0;
+    for (let i = 0; i < src.length; i++) se += (src[i] - mine[i]) * (src[i] - mine[i]);
+    const psnr = 10 * Math.log10(255 * 255 / (se / src.length));
+    // (a hard sample: every other pixel's blue jumps; the reference encoder gets 22.0 dB on it)
+    ok(psnr >= 22, 'round trip ' + psnr.toFixed(1) + ' dB');
+    const clear = E.decode(E.encode(new Uint8Array(64), 4, 4), 4, 4);
+    ok(clear.every((v) => v === 0), 'transparent stays transparent (premultiplied: no colour)');
+    const op = new Uint8Array(64); for (let i = 0; i < 64; i += 4) { op[i] = 200; op[i + 1] = 100; op[i + 2] = 50; op[i + 3] = 255; }
+    const back = E.decode(E.encode(op, 4, 4), 4, 4);
+    ok(Math.abs(back[0] - 200) <= 4 && Math.abs(back[1] - 100) <= 4 && Math.abs(back[2] - 50) <= 4 && back[3] === 255, 'one colour: ' + Array.from(back.slice(0, 4)));
+    eq(E.pad(new Uint8Array(6 * 5 * 4), 6, 5).w, 8);
+});
+test('png: a picture the designer saves (8-bit RGBA) read back; not a PNG -> an error', () => {
+    const zlib = require('zlib');
+    // 2 x 2: red, green / blue, half-clear white
+    const rows = Buffer.from([0, 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255, 128]);
+    const chunk = (t, d) => { const b = Buffer.alloc(12 + d.length); b.writeUInt32BE(d.length, 0); b.write(t, 4, 'latin1'); d.copy(b, 8); return b; };
+    const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(2, 0); ihdr.writeUInt32BE(2, 4); ihdr[8] = 8; ihdr[9] = 6;
+    const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+    const r = PNG.fromDataUrl('data:image/png;base64,' + png.toString('base64'));
+    eq([r.w, r.h, Array.from(r.px)], [2, 2, [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 128]]);
+    let threw = false; try { PNG.decode(Buffer.from('nope')); } catch (e) { threw = true; }
+    ok(threw); eq(PNG.fromDataUrl('data:image/jpeg;base64,AAAA'), null);
+});
+test('theme: artwork costs a layer a run, not a piece; at most 8 runs; bad paths and pictures left out', () => {
+    const many = []; for (let i = 0; i < 200; i++) many.push({ type: 'path', d: 'M 0 0 H 4 V 4 Z', x: i * 9 });
+    let r = T.normalize({ pieces: many });
+    eq([r.theme.pieces.length, r.layers, r.problems.length], [200, 2, 0], '200 paths: the background and one picture');
+    const split = []; for (let i = 0; i < 10; i++) split.push({ type: 'label', text: 'A' }, { type: 'bar' });
+    r = T.normalize({ pieces: split });
+    eq(T.artRuns(r.theme.pieces).length, 8); ok(r.problems.some((p) => /8 separate runs/.test(p)));
+    r = T.normalize({ pieces: [{ type: 'path', d: 'L 1 1' }, { type: 'image', src: 'data:image/gif;base64,AAA' }, { type: 'image' }] });
+    eq(r.theme.pieces.length, 0);
+    const c = L.compile(T.normalize({ pieces: [{ type: 'path', d: 'M 0 0 H 10 V 10 Z', x: 1915, y: 3 }, { type: 'dial' }] }).theme, {});
+    const a = c.layers.filter((l) => l.shader === 'ART')[0];
+    ok(a && a.w % 4 === 0 && a.h % 4 === 0 && a.x + a.w <= 1920, 'the picture in whole blocks, inside the cluster: ' + JSON.stringify(a && a.role.rect));
+});
+test('cluster: artwork drawn, compressed and sent once as etc2rgba under one ART layer; cached; refused -> half size uncompressed', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'swc-art-'));
+    const theme = T.normalize({ pieces: [
+        { type: 'path', d: 'M 0 0 H 400 V 200 H 0 Z', x: 100, y: 100, fill: '#203040', fill2: '#000000', gradient: 'linear' },
+        { type: 'label', text: 'HELLO', x: 300, y: 200, size: 50 }, { type: 'dial', x: 960 }] }).theme;
+    const run = async () => {
+        const cr = fakeCr(), v = new ClusterView(cr, { dir: APP, cacheDir: dir });
+        v.build(theme, { tachMax: 8000 }, () => 'anim');
+        for (let i = 0; i < 500 && !(v.art[0] && v.art[0].state !== 'drawing'); i++) await new Promise((res) => setTimeout(res, 10));
+        return { cr, v };
+    };
+    const a = await run();
+    eq(a.v.art[0].state, 'shown', a.v.art[0].why);
+    const asset = a.cr.calls.filter((c) => c[0] === 'asset' && c[1].format === 'etc2rgba')[0];
+    const aw = asset && asset[1].w, ah = asset && asset[1].h;
+    ok(aw >= 400 && aw % 4 === 0 && ah >= 200 && ah <= 208 && ah % 4 === 0, 'its rect, whole blocks: ' + JSON.stringify(asset && asset[1]));
+    const px = a.cr.calls.filter((c) => c[0] === 'pixels').pop();
+    eq(px[3].length, aw * ah, 'one byte a pixel');
+    const eff = a.cr.calls.filter((c) => c[0] === 'effect' && c[1].fs === S.ART)[0];
+    ok(eff && eff[1].x >= 96 && eff[1].x <= 100 && eff[1].w === aw && eff[1].blend === 'premultiplied', 'one ART layer where the artwork is: x ' + (eff && eff[1].x));
+    ok(a.cr.calls.some((c) => c[0] === 'bind' && c[2] === 'u_art'), 'bound to its texture');
+    eq(a.v.art[0].cached, false);
+    const b = await run();
+    eq(b.v.art[0].cached, true, 'the next start: from the cache');
+    const etcRef = Number(Object.keys(b.v.artAssets)[0]);
+    b.cr.emit('layer', etcRef, 'error', 'the renderer refused its 400x200 etc2rgba texture');
+    for (let i = 0; i < 500 && b.v.art[0].state !== 'half'; i++) await new Promise((res) => setTimeout(res, 10));
+    eq(b.v.art[0].state, 'half');
+    const half = b.cr.calls.filter((c) => c[0] === 'asset' && c[1].format === 'rgba8').pop();
+    ok(half && half[1].w === aw >> 1 && half[1].h === ah >> 1 && half[1].sampling === 'bilinear', 'half size, smoothed');
+    ok(b.cr.calls.some((c) => c[0] === 'drop' && c[1] === etcRef), 'the refused one dropped');
+    b.v.drop();
+    eq(b.v.art.length, 0);
+});
+
 (async () => {
     for (const [name, fn] of tests) {
         try { await fn(); console.log('ok   ' + name); } catch (e) { failures++; console.log('FAIL ' + name + '\n     ' + (e && e.stack || e).split('\n').slice(0, 3).join('\n     ')); }

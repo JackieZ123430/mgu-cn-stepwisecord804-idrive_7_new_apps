@@ -31,7 +31,7 @@ const TABS = ['Cluster', 'Design', 'Tuning'];
 const LOOK_STEPS = [0, 25, 50, 75, 100, 125, 150, 200];
 
 function startDriver(o) {
-    const d = new Driver({ signals: o.signals, settings: o.settings, log: o.log, dir: __dirname, onPanic: o.onPanic, ClusterRender });
+    const d = new Driver({ signals: o.signals, settings: o.settings, log: o.log, dir: __dirname, cacheDir: o.dataDir, onPanic: o.onPanic, ClusterRender });
     d.start();
     return d;
 }
@@ -45,7 +45,7 @@ mgu.run({
     async start(ctx) {
         const { ui, settings, log } = ctx;
         // (background() runs first; without it, e.g. a safe-mode start, the page starts the driver itself)
-        const drv = ctx.background || startDriver({ signals: ctx.signals, settings, log, onPanic: ctx.onPanic });
+        const drv = ctx.background || startDriver({ signals: ctx.signals, settings, log, onPanic: ctx.onPanic, dataDir: ctx.dataDir });
         let page = 0;
         const toggle = () => { settings.set('enabled', settings.get('enabled') !== true); return render(); };
         const lookStep = (dir) => () => {

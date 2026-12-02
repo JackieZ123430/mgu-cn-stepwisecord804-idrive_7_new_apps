@@ -67,3 +67,8 @@ code { background: #0b0d12; border: 1px solid var(--line); border-radius: 4px; p
   aside.right { border-left: 0; }
   .centre { order: -1; }
 }
+
+.row textarea { width: 100%; min-height: 74px; font: 12px/1.35 ui-monospace, monospace; color: var(--text); background: #0b0d12; border: 1px solid var(--line); border-radius: 8px; padding: 6px; resize: vertical; }
+.row .pic { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.row .pic img { max-width: 120px; max-height: 60px; border: 1px solid var(--line); border-radius: 4px; background: repeating-conic-gradient(#222 0 25%, #333 0 50%) 0 0 / 12px 12px; }
+.art-note { color: var(--dim); font-size: 12px; }

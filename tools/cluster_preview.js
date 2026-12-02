@@ -84,6 +84,9 @@ function recorder() {
     if (handlers['de.bmw.infotainment.drivingexcitement.FES']) handlers['de.bmw.infotainment.drivingexcitement.FES'].statusActualValueTorque2({ actualValueTorqueCrankshaft: Math.round((420 + 1023.5) / 0.5) });
     d.sync();
     if (!d.status().shown) throw new Error('not shown: ' + d.status().why);
+    // artwork is drawn after the layers: wait for it
+    for (let i = 0; i < 3000 && d.view.art && d.view.art.some((a) => a.state === 'drawing'); i++) await new Promise((r) => setTimeout(r, 10));
+    (d.view.art || []).forEach((a) => console.log('artwork ' + a.run + ': ' + a.state + (a.ms !== undefined ? ' in ' + a.ms + ' ms' : '') + (a.why ? ' (' + a.why + ')' : '')));
     const host = cr.hosts.map;
     if (withMap && host && host.shown !== 0) cr.emit('hosting', 'map', { state: 'live' });   // as cluster-render says once the map shows
     console.log('map: ' + d.status().map);
@@ -93,7 +96,9 @@ function recorder() {
     const ORDER = { ambient: 0, content: 1, overlay: 2, alert: 3 };
     let seq = 0;
     cr.items.forEach((it, ref) => {
-        if (it.kind === 'asset') assets[ref] = { w: it.o.w, h: it.o.h, r8: it.o.format === 'r8', px: it.px.toString('base64') };
+        // (a compressed picture decoded as the GPU will: what is drawn shows its compression)
+        if (it.kind === 'asset') assets[ref] = { w: it.o.w, h: it.o.h, r8: it.o.format === 'r8', premul: it.o.format === 'etc2rgba',
+            px: (it.o.format === 'etc2rgba' ? Buffer.from(require('../apps/swc_cluster/etc2').decode(it.px, it.o.w, it.o.h)) : it.px).toString('base64') };
         else if (it.kind === 'mesh') {
             // each part's pose where its animations end
             const parts = [];

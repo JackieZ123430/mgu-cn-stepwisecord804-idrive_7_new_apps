@@ -6,7 +6,7 @@ Apps for the BMW iDrive 7 head unit (MGU), meant to be installed through the
 | App | Id | Status |
 |---|---|---|
 | [Flex Fuel](#flex-fuel) | `swc_flex` | ethanol content (E%) from a flex fuel kit, fill-up planner, history. Runs in the emulator; **not run on a car yet** |
-| [Cluster](#cluster) | `swc_cluster` | your own gauges on the instrument cluster, in designs you make with the [Cluster designer](#designs) (Sport 3D, Sport, Cockpit, Classic, Track built in), with the phone's map from Maps on cluster in a map window; needles animated by the cluster and pointed ahead to keep up with the factory ones. Previewed on a computer; **not run on a car yet** |
+| [Cluster](#cluster) | `swc_cluster` | your own gauges on the instrument cluster, in designs you make with the [Cluster designer](#designs) (Circuit, Tri-dial, Sport 3D, Sport, Cockpit, Classic, Track built in; detailed artwork: SVG paths, gradients, text, your own pictures), with the phone's map from Maps on cluster in a map window; needles animated by the cluster and pointed ahead to keep up with the factory ones. Previewed on a computer; **not run on a car yet** |
 | [Karaoke](#karaoke) | `swc_karaoke` | the words of the song that plays, line by line in time with it (synced lyrics from LRCLIB), while the car is stopped. Previewed on a computer; **not run on a car yet**: the first run finds out whether the head unit gives the song's details. Lyrics need internet: your phone's, through the Store's Internet uplink |
 | [Task Manager](#task-manager) | `swc_tasks` | what uses the head unit's processor and memory, per process and per service or app: CPU now, on average, at its peak; a report to photograph as QR codes. Read only. Checked on a computer's `/proc`; **not run on a car yet** |
 
@@ -236,6 +236,50 @@ The app's Cluster page says which of these applies (*Phone map*). Needs cluster-
 app requires 0.8.15), and a waze-on-cluster that follows hosts (robertnisipeanu's does). Not tested on a car
 yet.
 
+### Detailed designs: artwork
+
+| Circuit | Tri-dial |
+|---|---|
+| ![The Circuit design: one large rev counter with the speed inside, a trip panel, power and torque rings, shift lights](docs/cluster-circuit.png) | ![The Tri-dial design: a speedometer, a yellow rev counter in the middle, a vehicle-data dial](docs/cluster-tri-dial.png) |
+
+*Previewed on a computer (`tools/cluster_preview.js`), artwork decoded from its compressed form as the cluster's
+GPU will. Both laid out after photos of factory clusters, drawn with this app's own artwork and font only: no
+carmaker's name, logo, badge or typeface. Every number on them is live.*
+
+cluster-render gives an app 64 layers, and every gauge piece is one or more (a dial four), which is why detailed
+designs ran out: Sport used all 60 the app allows. **Artwork** pieces cost no layer of their own:
+
+- **Path:** any SVG path (`M L H V C S Q T A Z`, absolute or relative): filled (one colour, or a gradient: linear
+  at an angle, or radial), outlined, with a glow, holes by the even-odd rule. Curves stay smooth; edges are
+  anti-aliased exactly.
+- **Label:** text in any size from the app's distance-field glyphs (sharp at any size), any colour, slant,
+  spacing, weight and glow. Icons are labels too.
+- **Picture:** your own PNG (or any picture the designer can read, saved as PNG in the design file), scaled to its
+  box.
+
+Each **run** of artwork pieces, one after another in the list, is drawn into one picture
+(`apps/swc_cluster/art2d.js`) when the design is chosen, compressed to ETC2 (`etc2.js`, 1 byte a pixel: a whole
+1920 × 720 picture is 1.3 MB of cluster-render's 16 MB), kept on the head unit (the next start shows it at once)
+and sent once, as one layer. So a design can have up to 400 pieces, hundreds of them artwork, in at most 8
+pictures. What moves (needles, readouts, bars, arcs) stays a layer of its own on top or underneath, as the list
+says. Drawing happens in steps with pauses between them, so the needles never wait; a full-screen picture takes a
+few seconds the first time. Should the cluster ever refuse the compressed picture, it is sent uncompressed at half
+size instead (and the Design page's log says so). The compression follows cluster-render's own ETC2 tool (its
+blocks decode exactly as that tool's do, `tests/test_cluster.js`).
+
+- **Circuit:** one large rev counter with a metal bezel, the speed, unit and gear in a silver-ringed disc, red
+  from the redline, and shift lights inside the numbers that turn green, orange, then red as the revs climb;
+  a *Driving data* panel (the time, range, fuel, engine state, odometer in a red-edged box); power and torque
+  rings; coolant and fuel scales at the edges; oil and coolant bars, time and outside temperature along the
+  bottom; a faint carbon weave behind it all. 31 layers.
+- **Tri-dial:** three round dials. The speedometer (odometer, range, time, outside temperature in it) on the
+  left. A yellow rev counter in the middle, with fine circular lines, red 7 and 8, a black centre with a
+  honeycomb, the speed in a yellow frame and the gear in a box below. A vehicle-data dial on the right: a
+  coolant arc on top, a *Vehicle* header, coolant, oil, fuel, torque and power bars, and a fuel arc with the
+  range below. 31 layers.
+
+`tools/make_designs.js` writes both (their tick rings, textures and number positions are computed).
+
 ### Designs
 
 ![The Cluster designer](docs/designer.png)
@@ -244,7 +288,7 @@ yet.
 page of yours; share it from its page), or open `docs/designer.html` from this repository in a browser. It runs
 the app's own theme code and shaders, so what it shows is what the cluster draws.
 
-- **Start from** a built-in design (Sport, Classic, Cockpit, Cockpit Map, Track, Centre Minimal) or a blank one.
+- **Start from** a built-in design (Circuit, Tri-dial, Sport, Classic, Cockpit, Cockpit Map, Track, Centre Minimal) or a blank one.
 - **Draws on** the whole cluster (over the factory gauges) or the map window only (1088 × 480 in the middle,
   the factory dials stay; the cluster needs the map view).
 - **Pieces:** dials (speed, engine speed, coolant, oil, fuel, torque, power in kW or hp: scale, angles, colours,
@@ -255,6 +299,13 @@ the app's own theme code and shaders, so what it shows is what the cluster draws
   drawings), bars (across or upright, one band or segments, straight or bent), arc gauges (one band or segments),
   shapes (panels, discs and a plain car seen from above: fill or gradient, border, rounded corners, fading ends)
   and a map window. Click a piece to change it; drag to move, arrow keys nudge; later pieces draw on top.
+- **Artwork:** **+ Path**, **+ Label** and **+ Picture…** add artwork. **Import SVG…** turns a drawing from Inkscape,
+  Figma or Illustrator into artwork: paths, rectangles, circles, ellipses, lines and polygons (with their
+  groups' moves, turns and scales, kept as curves), fills and outlines with their opacity, gradients (as two
+  colours), text and pictures inside the file, fitted into the cluster. **Make artwork** turns the chosen shape,
+  fixed text or icon into artwork; **Make all decoration artwork** does it for the whole design and moves the
+  artwork together where nothing else is in the way, so it makes few pictures (Sport: 31 pieces, 60 layers down to
+  36, the same look).
 - **Reference picture…** lays a photo of the look you want over the cluster, see-through, placed and sized in
   the cluster's pixels, to line pieces up with exactly. It stays on the page, never in the design.
 - **Cockpit** and **Cockpit Map** follow the conventions of a virtual cockpit's classic and map views: black
@@ -277,7 +328,8 @@ the app's own theme code and shaders, so what it shows is what the cluster draws
   app's own shaders and font, no carmaker's name, badge, typeface or artwork.
 - **Pretend car:** sliders for the values, the unit and scales, *Map running* (a made-up map in the window),
   and a demo drive.
-- It tells you what it had to fix, and keeps you within cluster-render's limits (60 pieces, 60 layers).
+- It tells you what it had to fix, and keeps you within cluster-render's limits (400 pieces, 60 layers, 8
+  pictures of artwork), and shows how many layers and pictures the design uses.
 
 **Putting a design on the car:** press **Copy** (or **Download .json**), then on GitHub open
 `apps/swc_cluster/themes/` on `main`, **Add file › Create new file**, name it `my-design.json` (letters,
@@ -511,7 +563,7 @@ kit files it uses shows up as an update. Also install `idrive7-renderd`
 ```sh
 node tests/test_apps.js               # every app in apps/ (or name one: node tests/test_apps.js swc_flex)
 node tests/test_flex.js               # Flex Fuel's logic against a fake DME, the fill-up maths, the history
-node tests/test_cluster.js            # Cluster: predictor, needles, when it shows, the client against a fake cluster-render
+node tests/test_cluster.js            # Cluster: predictor, needles, when it shows, artwork (drawing, ETC2, cache), the client against a fake cluster-render
 node tests/test_tasks.js              # Task Manager: reading /proc, CPU now / average / peak per process and service, against a made-up /proc
 node tests/test_karaoke.js            # Karaoke: LRC, the song's clock, the media state's picks, LRCLIB (a stand-in) and the cache
 ```

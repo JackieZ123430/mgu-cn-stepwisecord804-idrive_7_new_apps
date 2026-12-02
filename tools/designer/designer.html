@@ -29,10 +29,15 @@
       <button id="add-dial">+ Dial</button><button id="add-text">+ Readout</button><button id="add-bar">+ Bar</button>
       <button id="add-arc">+ Arc</button><button id="add-shape">+ Shape</button><button id="add-icon">+ Icon</button>
       <button id="add-map">+ Map window</button>
+      <br><button id="add-path" title="Artwork: an SVG path, filled, stroked, with a gradient or glow">+ Path</button><button id="add-label" title="Artwork: text in any size">+ Label</button>
+      <label class="button" title="Artwork: your own picture (PNG, JPEG...)">+ Picture… <input id="add-image" type="file" accept="image/*"></label>
+      <label class="button" title="Shapes, gradients, text and pictures from an SVG file (Inkscape, Figma, Illustrator): each becomes artwork">Import SVG… <input id="import-svg" type="file" accept=".svg,image/svg+xml"></label>
+      <button id="all-art" title="Every shape, fixed text and icon becomes artwork, moved together where nothing else is in the way: frees their layers for more">Make all decoration artwork</button>
     </div>
     <div id="piece-actions" class="actions">
       <button id="up" title="Draw earlier (under)">↑</button><button id="down" title="Draw later (on top)">↓</button>
       <button id="dup">Duplicate</button><button id="del">Delete</button>
+      <button id="to-art" title="Draw this into the artwork picture: frees its layer">Make artwork</button>
     </div>
     <p id="layers" class="hint"></p>
     <div id="problems-box" class="problems"><h3>Fixed when drawn</h3><ul id="problems"></ul></div>

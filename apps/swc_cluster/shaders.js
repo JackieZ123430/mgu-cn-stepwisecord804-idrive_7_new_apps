@@ -57,6 +57,15 @@ void main() {
     gl_FragColor = vec4(c.rgb * c.a, c.a);
 }`;
 
+    /* Artwork (art2d.js): its picture, already premultiplied; u_uv the share of the texture the layer shows. */
+    const ART = HEAD + `
+uniform sampler2D u_art;
+uniform vec2 u_uv;
+varying vec2 v_uv;
+void main() {
+    gl_FragColor = texture2D(u_art, v_uv * u_uv);
+}`;
+
     /* The map window: over the rect u_rect (px in the layer), rounded by u_win.x, its edges fading into u_fadec over
      * u_win.y px (the map melts into the background), a frame u_win.z px wide. u_win.w: 1 = the map shows (the
      * middle is clear), 0 = no map yet (filled with u_fill). */
@@ -369,5 +378,5 @@ void main() {
     gl_FragColor = c;
 }`;
 
-    return { BACKGROUND, MAPWIN, ARC, DIAL, NEEDLE, CAP, TEXT, BAR, SHAPE, DEMO_MAP, HEAD, TEXT_BODY };
+    return { BACKGROUND, MAPWIN, ARC, DIAL, NEEDLE, CAP, TEXT, BAR, SHAPE, ART, DEMO_MAP, HEAD, TEXT_BODY };
 }));

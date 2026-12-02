@@ -9,7 +9,7 @@
  */
 (function () {
     'use strict';
-    const T = window.SwcTheme, L = window.SwcLayout, S = window.SwcShaders, DATA = window.SWC_DATA;
+    const T = window.SwcTheme, L = window.SwcLayout, S = window.SwcShaders, A = window.SwcArt2D, DATA = window.SWC_DATA;
     const $ = (sel, el) => (el || document).querySelector(sel);
     const h = (tag, attrs, kids) => {
         const e = document.createElement(tag);
@@ -43,7 +43,16 @@
     const VALUE_NAMES = { speed: 'speed', rpm: 'engine speed', coolant: 'coolant °C', oil: 'oil °C', fuel: 'fuel %', fuelL: 'fuel litres',
         gear: 'gear', unit: 'speed unit', outside: 'outside °C', range: 'range', odometer: 'odometer', clock: 'clock',
         torque: 'torque Nm', power: 'power kW', hp: 'power hp', ready: 'READY (engine running)', static: 'fixed text' };
-    const TYPE_NAMES = { dial: 'Dial', text: 'Readout', icon: 'Icon', bar: 'Bar', arc: 'Arc', shape: 'Shape', map: 'Map window' };
+    const TYPE_NAMES = { dial: 'Dial', text: 'Readout', icon: 'Icon', bar: 'Bar', arc: 'Arc', shape: 'Shape', map: 'Map window', path: 'Path', label: 'Label', image: 'Picture' };
+    // artwork's own names for fields other pieces share
+    const TYPE_LABELS = {
+        path: { d: 'Path (SVG d)', x: 'Moved by x', y: 'Moved by y', scale: 'Scale', fill: 'Fill', fill2: 'Second colour (gradient)', gradient: 'Gradient',
+            angle: 'Gradient angle (90: down)', mid: 'Gradient middle', rule: 'Fill rule (holes)', stroke: 'Outline', strokeWidth: 'Outline width',
+            opacity: 'Opacity', glow: 'Glow (px)', glowColor: 'Glow colour' },
+        label: { text: 'Text', x: 'x (by Align)', y: 'Centre y', size: 'Size (line height)', spacing: 'Letter spacing', weight: 'Weight (boldness)',
+            opacity: 'Opacity', glow: 'Glow (px)', glowColor: 'Glow colour', slant: 'Slant (italic)' },
+        image: { src: 'Picture', w: 'Width', h: 'Height', opacity: 'Opacity' },
+    };
 
     /* ---------- the design ---------- */
     let raw = null, sel = -1, compiled = null, problems = [];
@@ -93,12 +102,70 @@
         try { localStorage.setItem(STORE, JSON.stringify(raw)); } catch (e) { /* private mode */ }
         if (structure) { listPieces(); fields(); }
         status();
+        artwork();
         redraw();
     }
 
     /* ---------- drawing (WebGL, the app's shaders) ---------- */
     const canvas = $('#cluster'), gl = canvas.getContext('webgl', { premultipliedAlpha: true, antialias: false, preserveDrawingBuffer: true });
     let glyphTex = null;
+
+    /* ---------- artwork: each run drawn by art2d.js (as on the car), shown as a texture ---------- */
+    let sdfAtlas = null;
+    const pics = {};            // a picture's data: URL -> { w, h, px } once decoded, 'loading', or null
+    const artTex = {};          // run -> { key, tex, drawing }
+    function picOf(src) {
+        if (src in pics) return pics[src] === 'loading' ? null : pics[src];
+        pics[src] = 'loading';
+        const im = new Image();
+        im.onload = () => {
+            const c = document.createElement('canvas');
+            c.width = im.naturalWidth; c.height = im.naturalHeight;
+            const x = c.getContext('2d');
+            x.drawImage(im, 0, 0);
+            pics[src] = { w: c.width, h: c.height, px: x.getImageData(0, 0, c.width, c.height).data };
+            Object.keys(artTex).forEach((k) => { artTex[k].key = null; });
+            artwork();
+        };
+        im.onerror = () => { pics[src] = null; };
+        im.src = src;
+        return null;
+    }
+    function artOpts() {
+        return { atlas: sdfAtlas, chars: L.CHARS, cell: [L.ATLAS.cellW, L.ATLAS.cellH], cols: L.ATLAS.cols, spread: L.SDF_SPREAD, image: picOf };
+    }
+    // (what a run looks like: a picture counted by its length and ends, not its megabytes)
+    const keyOf = (l) => JSON.stringify([l.role.rect, l.role.pieces.map((i) => {
+        const p = compiled.theme.pieces[i];
+        return p.type === 'image' ? Object.assign({}, p, { src: p.src.length + p.src.slice(-64) }) : p;
+    })]);
+    let artTimer = null;
+    /** the runs whose look changed drawn again, shortly after the last change (a drag draws once it rests) */
+    function artwork() {
+        clearTimeout(artTimer);
+        artTimer = setTimeout(() => {
+            artTimer = null;
+            if (!compiled) return;
+            const t0 = performance.now();
+            compiled.layers.filter((l) => l.role && l.role.art !== undefined).forEach((l) => {
+                const key = keyOf(l), have = artTex[l.role.art];
+                if (have && have.key === key) return;
+                const pic = A.render(l.role.pieces.map((i) => compiled.theme.pieces[i]), l.role.rect, artOpts());
+                const tex = (have && have.tex) || gl.createTexture();
+                gl.bindTexture(gl.TEXTURE_2D, tex);
+                gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+                gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, pic.w, pic.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, pic.px);
+                [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER].forEach((f) => gl.texParameteri(gl.TEXTURE_2D, f, gl.NEAREST));
+                [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach((f) => gl.texParameteri(gl.TEXTURE_2D, f, gl.CLAMP_TO_EDGE));
+                artTex[l.role.art] = { key, tex };
+            });
+            artMs = Math.round(performance.now() - t0);
+            status();
+            redraw();
+        }, 90);
+    }
+    let artMs = 0;
     const VS = 'attribute vec2 a_uv; uniform mat3 u_place; varying vec2 v_uv; void main() { vec3 q = u_place * vec3(a_uv, 1.0); gl_Position = vec4(q.xy, 0.0, 1.0); v_uv = a_uv; }';
     const programs = {};
     function program(name) {
@@ -140,6 +207,7 @@
             layers.unshift({ shader: 'DEMO_MAP', x: m.x, y: m.y, w: m.w, h: m.h, uniforms: { u_size: [m.w, m.h] } });
         }
         layers.forEach((l) => {
+            if (l.role && l.role.art !== undefined && !artTex[l.role.art]) return;       // (still being drawn)
             const pr = program(l.shader);
             gl.useProgram(pr.p);
             const u = Object.assign({}, l.uniforms);
@@ -162,7 +230,10 @@
                 cx(vy[0]) - cx(o[0]), cy(vy[1]) - cy(o[1]), 0, cx(o[0]), cy(o[1]), 1]);
             Object.keys(pr.uniforms).forEach((name) => {
                 const info = pr.uniforms[name], val = u[name];
-                if (info.type === gl.SAMPLER_2D) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, glyphTex); gl.uniform1i(info.loc, 0); return; }
+                if (info.type === gl.SAMPLER_2D) {
+                    const tex = name === 'u_art' ? (artTex[r.art] && artTex[r.art].tex) : glyphTex;
+                    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(info.loc, 0); return;
+                }
                 if (!val) return;
                 if (info.type === gl.FLOAT) gl.uniform1fv(info.loc, val);
                 else if (info.type === gl.FLOAT_VEC2) gl.uniform2fv(info.loc, val);
@@ -189,6 +260,8 @@
     /* ---------- selection, drag ---------- */
     function scaleNow() { return canvas.getBoundingClientRect().width / (compiled ? compiled.size[0] : 1920); }
     function boundsOf(i) {
+        const p = compiled.theme.pieces[i];
+        if (T.isArt(p)) return A.bounds(p, artOpts());
         let b = null;
         compiled.layers.forEach((l) => {
             if (l.piece !== i || l.shader === 'NEEDLE') return;
@@ -205,8 +278,16 @@
         Object.assign(box.style, { display: 'block', left: (b.x0 * k) + 'px', top: (b.y0 * k) + 'px', width: ((b.x1 - b.x0) * k) + 'px', height: ((b.y1 - b.y0) * k) + 'px' });
     }
     function hit(x, y) {
-        const order = compiled.layers.filter((l) => l.piece !== undefined && l.shader !== 'NEEDLE').sort((a, b) => b.z - a.z);
-        for (const l of order) if (x >= l.x && x <= l.x + l.w && y >= l.y && y <= l.y + l.h) return l.piece;
+        // layers, and each artwork piece by what it covers (its run's layer would take all of them)
+        const boxes = compiled.layers.filter((l) => l.piece !== undefined && l.shader !== 'NEEDLE' && l.shader !== 'ART')
+            .map((l) => ({ z: l.z, piece: l.piece, x0: l.x, y0: l.y, x1: l.x + l.w, y1: l.y + l.h }));
+        compiled.theme.pieces.forEach((p, i) => {
+            if (!T.isArt(p)) return;
+            const b = A.bounds(p, artOpts());
+            if (b) boxes.push({ z: 1 + i * 4, piece: i, x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 });
+        });
+        boxes.sort((a, b) => b.z - a.z);
+        for (const b of boxes) if (x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) return b.piece;
         return -1;
     }
     let drag = null;
@@ -284,6 +365,9 @@
         if (p.type === 'shape') return 'Shape · ' + (p.kind || 'rect');
         if (p.type === 'icon') return 'Icon · ' + (p.icon || 'fuel');
         if (p.type === 'text' && p.value === 'static') return 'Readout · "' + (p.text || '') + '"';
+        if (p.type === 'path') return 'Path · ' + String(p.d || '').replace(/\s+/g, ' ').slice(0, 24);
+        if (p.type === 'label') return 'Label · "' + (p.text || '') + '"';
+        if (p.type === 'image') return 'Picture';
         return (TYPE_NAMES[p.type] || p.type) + ' · ' + (VALUE_NAMES[p.value] || p.value || '');
     }
     function listPieces() {
@@ -302,7 +386,11 @@
             arc: { type: 'arc', value: 'fuel', x: size[0] / 2, y: size[1] / 2, radius: 200, width: 12, start: -60, sweep: 120 },
             map: { type: 'map', x: size[0] / 2, y: size[1] / 2, w: 900, h: 520 },
             shape: { type: 'shape', kind: 'rect', x: size[0] / 2, y: size[1] / 2, w: 400, h: 200 },
-            icon: { type: 'icon', icon: 'fuel', x: size[0] / 2, y: size[1] / 2, size: 48 } }[type];
+            icon: { type: 'icon', icon: 'fuel', x: size[0] / 2, y: size[1] / 2, size: 48 },
+            path: { type: 'path', x: size[0] / 2 - 150, y: size[1] / 2 - 60,
+                d: 'M 20 0 H 280 A 20 20 0 0 1 300 20 V 100 A 20 20 0 0 1 280 120 H 20 A 20 20 0 0 1 0 100 V 20 A 20 20 0 0 1 20 0 Z',
+                fill: '#1d2533', fill2: '#0b0e14', gradient: 'linear', stroke: '#3a4456', strokeWidth: 2 },
+            label: { type: 'label', text: 'LABEL', x: size[0] / 2, y: size[1] / 2, size: 40 } }[type];
         if (type === 'map') {
             if (raw.target === 'map') { note('A map window goes on a design for the whole cluster (Draws on)'); return; }
             const had = (raw.pieces || []).findIndex((q) => q.type === 'map');
@@ -329,7 +417,7 @@
 
     /* ---------- the properties form, from theme.js's PIECES ---------- */
     function hex8(c, a) { const n = Math.round(a); return n >= 255 ? c : c + (n < 16 ? '0' : '') + n.toString(16); }
-    function field(obj, key, spec, onSet) {
+    function field(obj, key, spec, onSet, type) {
         const def = spec[0], kind = spec[1], cur = obj[key] === undefined ? def : obj[key], id = 'f-' + key;
         const set = (v) => { if (JSON.stringify(v) === JSON.stringify(def)) delete obj[key]; else obj[key] = v; onSet(key); };
         let input;
@@ -348,6 +436,18 @@
         } else if (kind === 's') {
             input = h('input', { type: 'text', id, value: cur, maxlength: spec[2] });
             input.addEventListener('input', () => set(input.value));
+        } else if (kind === 'p') {
+            input = h('textarea', { id, spellcheck: 'false', maxlength: spec[2] });
+            input.value = cur;
+            input.addEventListener('input', () => set(input.value));
+        } else if (kind === 'i') {
+            const file = h('input', { type: 'file', accept: 'image/*' });
+            file.addEventListener('change', () => {
+                const f = file.files[0];
+                if (f) pictureOf(f).then((pic) => { set(pic.src); fields(); }, (e) => note('Could not read ' + f.name + ': ' + e.message));
+            });
+            input = h('span', { class: 'pic' }, [cur ? h('img', { src: cur, alt: '' }) : null,
+                h('label', { class: 'button' }, ['Replace… ', file]), h('span', { class: 'art-note', text: cur ? Math.round(cur.length / 1024) + ' KB' : 'none' })]);
         } else {
             const special = kind === 'v' ? (key === 'red' ? ['redline', 'off', 'value'] : ['auto', 'value']) : null;
             const num = h('input', { type: 'number', id, step: 'any', value: typeof cur === 'number' ? cur : '', min: spec[2], max: spec[3] });
@@ -364,7 +464,8 @@
             num.disabled = mode && mode.value !== 'value';
             input = h('span', { class: 'num' }, [mode, num]);
         }
-        return h('label', { class: 'row' }, [h('span', { text: LABELS[key] || key }), input]);
+        const name = (TYPE_LABELS[type] && TYPE_LABELS[type][key]) || LABELS[key] || key;
+        return h('label', { class: 'row' }, [h('span', { text: name }), input]);
     }
     function fields() {
         const box = $('#fields');
@@ -372,7 +473,7 @@
         const onSet = (key) => {
             changed(key === 'type' || key === 'value' || key === 'text');
             if (key === 'value' || key === 'text' || key === 'icon' || key === 'kind') listPieces();
-            if (key === 'percent' || key === 'font') fields();
+            if (key === 'percent' || key === 'font' || key === 'gradient' || key === 'glow') fields();
         };
         if (sel < 0) {
             box.appendChild(h('h3', { text: 'Background' }));
@@ -387,13 +488,19 @@
             if (p.type === 'text' && k === 'text' && p.value !== 'static') return;
             if (p.type === 'text' && k === 'of' && !p.percent) return;
             if (p.type === 'text' && k === 'tight' && p.font === 'proportional') return;
-            box.appendChild(field(p, k, spec[k], onSet));
+            if (p.type === 'path' && (k === 'fill2' || k === 'angle' || k === 'mid') && (p.gradient || 'none') === 'none') return;
+            if (p.type === 'path' && k === 'angle' && p.gradient === 'radial') return;
+            if ((k === 'glowColor') && !(Number(p.glow) > 0)) return;
+            box.appendChild(field(p, k, spec[k], onSet, p.type));
         });
+        if (T.isArt(p)) box.appendChild(h('p', { class: 'hint', text: 'Artwork: drawn once into a picture with the artwork next to it in the list, so it costs no layer of its own. Keep artwork pieces together: each separate run of them takes a layer (at most ' + T.MAX_ART_RUNS + ' runs).' }));
     }
 
     /* ---------- status, simulation ---------- */
     function status() {
-        $('#layers').textContent = compiled.layerCount + ' of ' + T.MAX_LAYERS + ' layers · ' + (raw.pieces || []).length + ' of ' + T.MAX_PIECES + ' pieces';
+        const nArt = compiled.theme.pieces.filter(T.isArt).length, runs = T.artRuns(compiled.theme.pieces).length;
+        $('#layers').textContent = compiled.layerCount + ' of ' + T.MAX_LAYERS + ' layers · ' + (raw.pieces || []).length + ' of ' + T.MAX_PIECES + ' pieces'
+            + (nArt ? ' · ' + nArt + ' artwork in ' + runs + ' of ' + T.MAX_ART_RUNS + ' pictures (drawn in ' + artMs + ' ms)' : '');
         const ul = $('#problems');
         ul.innerHTML = '';
         problems.forEach((p) => ul.appendChild(h('li', { text: p })));
@@ -447,6 +554,303 @@
         requestAnimationFrame(tick);
     }
 
+
+
+    /* ---------- decoration made artwork: the same look, no layer of its own ---------- */
+    const one = (p) => T.normalize({ schema: 1, pieces: [p] }).theme.pieces[0];
+    /** a shape (not the car, no faded ends), a fixed readout or an icon as artwork; else null */
+    function toArt(raw0) {
+        const p = one(raw0);
+        if (!p) return null;
+        if (p.type === 'icon') return { type: 'label', text: L.ICONS[p.icon], x: p.x, y: p.y, size: r1(p.size * L.ATLAS.cellH / 60), color: p.color, font: 'mono' };
+        if (p.type === 'text' && p.value === 'static') {
+            // the readout's box: its cells (cropped) centred on x; the label anchored where the text sits in it
+            const prop = p.font === 'proportional', crop = prop ? 0.75 : 0.9, cellW = p.height * L.ATLAS.cellW / L.ATLAS.cellH;
+            const W = cellW * crop * p.cells, x = p.align === 'left' ? p.x - W / 2 : p.align === 'right' ? p.x + W / 2 : p.x;
+            const q = { type: 'label', text: p.upper ? String(p.text).toUpperCase() : p.text, x: r1(x), y: p.y, size: p.height, color: p.color, align: p.align,
+                font: prop ? 'proportional' : 'mono', slant: p.slant };
+            if (!prop) q.spacing = r1((crop - 1) * cellW);
+            return q;
+        }
+        if (p.type === 'shape' && p.kind !== 'car' && !(p.fadeX > 0)) {
+            const w = p.kind === 'circle' ? Math.min(p.w, p.h) : p.w, hh = p.kind === 'circle' ? w : p.h;
+            const r = p.kind === 'circle' ? w / 2 : Math.min(p.radius, w / 2, hh / 2);
+            const d = r > 0 ? ['M', r, 0, 'H', w - r, 'A', r, r, 0, 0, 1, w, r, 'V', hh - r, 'A', r, r, 0, 0, 1, w - r, hh, 'H', r, 'A', r, r, 0, 0, 1, 0, hh - r,
+                'V', r, 'A', r, r, 0, 0, 1, r, 0, 'Z'].map((v) => (typeof v === 'number' ? r1(v) : v)).join(' ') : 'M 0 0 H ' + r1(w) + ' V ' + r1(hh) + ' H 0 Z';
+            const q = { type: 'path', d, x: r1(p.x - w / 2), y: r1(p.y - hh / 2), fill: p.fill };
+            if (T.color(p.fill2)[3] > 0) { q.fill2 = p.fill2; q.gradient = 'linear'; q.angle = 90; }
+            if (p.borderWidth > 0 && T.color(p.border)[3] > 0) { q.stroke = p.border; q.strokeWidth = p.borderWidth; }
+            return q;
+        }
+        return null;
+    }
+    function makeArt() {
+        if (sel < 0) return;
+        const q = toArt(raw.pieces[sel]);
+        if (!q) { note('This piece can\'t be artwork: it moves, or it is the car shape or a shape with faded ends'); return; }
+        raw.pieces[sel] = q;
+        changed(true);
+        note('Now artwork: one layer less (unless it starts a run of artwork of its own)');
+    }
+    /** every piece that can be, made artwork, then moved down the list past what it doesn't overlap, so the
+     * artwork comes together into few pictures (the look doesn't change: only pieces that don't touch swap) */
+    function makeAllArt() {
+        const before = compiled.layerCount, box = new Map();
+        raw.pieces.forEach((p, i) => box.set(p, boundsOf(i)));
+        let n = 0;
+        const ps = raw.pieces.map((p) => { const q = toArt(p); if (!q) return p; n++; box.set(q, A.bounds(one(q), artOpts())); return q; });
+        const meets = (a, b) => !a || !b || !(a.x1 < b.x0 || b.x1 < a.x0 || a.y1 < b.y0 || b.y1 < a.y0);
+        for (let i = 0; i < ps.length; i++) {
+            if (!T.isArt(ps[i])) continue;
+            for (let j = i; j > 0 && !T.isArt(ps[j - 1]) && !meets(box.get(ps[j]), box.get(ps[j - 1])); j--) { const t = ps[j - 1]; ps[j - 1] = ps[j]; ps[j] = t; }
+        }
+        raw.pieces = ps;
+        sel = -1;
+        changed(true);
+        note(n + ' pieces made artwork: ' + before + ' layers before, ' + compiled.layerCount + ' now');
+        return { n, before, after: compiled.layerCount };
+    }
+
+    /* ---------- pictures and SVG files ---------- */
+    /** an image file as a PNG data: URL, at most the cluster's size: { src, w, h } */
+    function pictureOf(file) {
+        return new Promise((res, rej) => {
+            const rd = new FileReader();
+            rd.onerror = () => rej(new Error('not readable'));
+            rd.onload = () => pngOf(rd.result).then(res, rej);
+            rd.readAsDataURL(file);
+        });
+    }
+    function pngOf(url, maxW, maxH) {
+        return new Promise((res, rej) => {
+            const im = new Image();
+            im.onerror = () => rej(new Error('not a picture this browser can read'));
+            im.onload = () => {
+                const k = Math.min(1, (maxW || 1920) / im.naturalWidth, (maxH || 720) / im.naturalHeight);
+                const c = document.createElement('canvas');
+                c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
+                c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+                res({ src: c.toDataURL('image/png'), w: c.width, h: c.height });
+            };
+            im.src = url;
+        });
+    }
+
+    // a CSS colour as #rrggbbaa (through the browser's own parser), times opacity; none / transparent -> null
+    const cssCtx = document.createElement('canvas').getContext('2d');
+    function cssColour(v, opacity) {
+        v = String(v || '').trim();
+        if (!v || v === 'none' || v === 'transparent') return null;
+        cssCtx.fillStyle = '#000000'; cssCtx.fillStyle = v;
+        const c = cssCtx.fillStyle;
+        let r, g, b, a = 1;
+        if (c[0] === '#') { const n = parseInt(c.slice(1, 7), 16); r = n >> 16; g = (n >> 8) & 255; b = n & 255; }
+        else { const m = /rgba?\(([^)]+)\)/.exec(c); if (!m) return null; const q = m[1].split(',').map(Number); r = q[0]; g = q[1]; b = q[2]; a = q.length > 3 ? q[3] : 1; }
+        const x = (n) => ('0' + Math.max(0, Math.min(255, Math.round(n))).toString(16)).slice(-2);
+        return '#' + x(r) + x(g) + x(b) + x(255 * a * (opacity === undefined ? 1 : opacity));
+    }
+    // 2D transforms as [a, b, c, d, e, f]
+    const mul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3],
+        m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+    function parseTransform(t) {
+        let m = [1, 0, 0, 1, 0, 0];
+        const re = /(matrix|translate|scale|rotate|skewX|skewY)\s*\(([^)]*)\)/g;
+        let x;
+        while ((x = re.exec(String(t || '')))) {
+            const a = x[2].split(/[\s,]+/).filter(Boolean).map(Number);
+            let n = [1, 0, 0, 1, 0, 0];
+            if (x[1] === 'matrix' && a.length === 6) n = a;
+            else if (x[1] === 'translate') n = [1, 0, 0, 1, a[0] || 0, a[1] || 0];
+            else if (x[1] === 'scale') n = [a[0], 0, 0, a.length > 1 ? a[1] : a[0], 0, 0];
+            else if (x[1] === 'rotate') {
+                const r = (a[0] || 0) * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+                n = [c, s, -s, c, 0, 0];
+                if (a.length === 3) n = mul(mul([1, 0, 0, 1, a[1], a[2]], n), [1, 0, 0, 1, -a[1], -a[2]]);
+            } else if (x[1] === 'skewX') n = [1, 0, Math.tan((a[0] || 0) * Math.PI / 180), 1, 0, 0];
+            else if (x[1] === 'skewY') n = [1, Math.tan((a[0] || 0) * Math.PI / 180), 0, 1, 0, 0];
+            m = mul(m, n);
+        }
+        return m;
+    }
+    const ap = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+    const r1 = (v) => Math.round(v * 10) / 10;
+
+    /** an SVG arc as cubic Béziers (each up to 90 degrees): [[x1, y1, x2, y2, x, y], ...] */
+    function arcCubics(x0, y0, rx, ry, phi, large, sweep, x, y) {
+        if (!rx || !ry) return [[x0, y0, x, y, x, y]];
+        rx = Math.abs(rx); ry = Math.abs(ry);
+        const c = Math.cos(phi), s = Math.sin(phi), dx = (x0 - x) / 2, dy = (y0 - y) / 2, x1 = c * dx + s * dy, y1 = -s * dx + c * dy;
+        const L2 = x1 * x1 / (rx * rx) + y1 * y1 / (ry * ry);
+        if (L2 > 1) { rx *= Math.sqrt(L2); ry *= Math.sqrt(L2); }
+        const num = rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1, den = rx * rx * y1 * y1 + ry * ry * x1 * x1;
+        let k = den ? Math.sqrt(Math.max(0, num / den)) : 0;
+        if (large === sweep) k = -k;
+        const cx1 = k * rx * y1 / ry, cy1 = -k * ry * x1 / rx, cx = c * cx1 - s * cy1 + (x0 + x) / 2, cy = s * cx1 + c * cy1 + (y0 + y) / 2;
+        const ang = (ux, uy, vx, vy) => Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+        const t1 = ang(1, 0, (x1 - cx1) / rx, (y1 - cy1) / ry);
+        let dt = ang((x1 - cx1) / rx, (y1 - cy1) / ry, (-x1 - cx1) / rx, (-y1 - cy1) / ry);
+        if (!sweep && dt > 0) dt -= 2 * Math.PI; else if (sweep && dt < 0) dt += 2 * Math.PI;
+        const n = Math.max(1, Math.ceil(Math.abs(dt) / (Math.PI / 2) - 1e-9)), d = dt / n, q = 4 / 3 * Math.tan(d / 4), out = [];
+        const pt = (t) => [cx + rx * Math.cos(t) * c - ry * Math.sin(t) * s, cy + rx * Math.cos(t) * s + ry * Math.sin(t) * c];
+        const dv = (t) => [-rx * Math.sin(t) * c - ry * Math.cos(t) * s, -rx * Math.sin(t) * s + ry * Math.cos(t) * c];
+        for (let i = 0; i < n; i++) {
+            const a = t1 + i * d, b = a + d, p0 = pt(a), p1 = pt(b), d0 = dv(a), d1 = dv(b);
+            out.push([p0[0] + q * d0[0], p0[1] + q * d0[1], p1[0] - q * d1[0], p1[1] - q * d1[1], p1[0], p1[1]]);
+        }
+        return out;
+    }
+    /** a path's d in absolute M, L, C, Q, Z with every point through m (curves stay curves) */
+    function transformPath(d, m) {
+        const out = [];
+        let x = 0, y = 0, sx = 0, sy = 0, cx = 0, cy = 0, qx = 0, qy = 0, last = '';
+        const P = (px, py) => { const q = ap(m, px, py); return r1(q[0]) + ' ' + r1(q[1]); };
+        A.tokens(d).forEach(([cmd, a]) => {
+            const C = cmd.toUpperCase(), rel = cmd !== C, ox = rel ? x : 0, oy = rel ? y : 0;
+            if (C === 'M') { x = a[0] + ox; y = a[1] + oy; sx = x; sy = y; out.push('M ' + P(x, y)); }
+            else if (C === 'L') { x = a[0] + ox; y = a[1] + oy; out.push('L ' + P(x, y)); }
+            else if (C === 'H') { x = a[0] + (rel ? x : 0); out.push('L ' + P(x, y)); }
+            else if (C === 'V') { y = a[0] + (rel ? y : 0); out.push('L ' + P(x, y)); }
+            else if (C === 'C' || C === 'S') {
+                let x1, y1;
+                if (C === 'C') { x1 = a[0] + ox; y1 = a[1] + oy; a = a.slice(2); } else { x1 = /[CS]/.test(last) ? 2 * x - cx : x; y1 = /[CS]/.test(last) ? 2 * y - cy : y; }
+                const x2 = a[0] + ox, y2 = a[1] + oy, ex = a[2] + ox, ey = a[3] + oy;
+                out.push('C ' + P(x1, y1) + ' ' + P(x2, y2) + ' ' + P(ex, ey));
+                cx = x2; cy = y2; x = ex; y = ey;
+            } else if (C === 'Q' || C === 'T') {
+                let x1, y1;
+                if (C === 'Q') { x1 = a[0] + ox; y1 = a[1] + oy; a = a.slice(2); } else { x1 = /[QT]/.test(last) ? 2 * x - qx : x; y1 = /[QT]/.test(last) ? 2 * y - qy : y; }
+                const ex = a[0] + ox, ey = a[1] + oy;
+                out.push('Q ' + P(x1, y1) + ' ' + P(ex, ey));
+                qx = x1; qy = y1; x = ex; y = ey;
+            } else if (C === 'A') {
+                const ex = a[5] + ox, ey = a[6] + oy;
+                arcCubics(x, y, a[0], a[1], a[2] * Math.PI / 180, a[3] ? 1 : 0, a[4] ? 1 : 0, ex, ey)
+                    .forEach((b) => out.push('C ' + P(b[0], b[1]) + ' ' + P(b[2], b[3]) + ' ' + P(b[4], b[5])));
+                x = ex; y = ey;
+            } else if (C === 'Z') { out.push('Z'); x = sx; y = sy; }
+            last = C;
+        });
+        return out.join(' ');
+    }
+    /** an SVG shape element's outline as a path's d (its own coordinates) */
+    function shapeD(el) {
+        const n = (k) => parseFloat(el.getAttribute(k)) || 0, tag = el.localName;
+        if (tag === 'path') return el.getAttribute('d') || '';
+        if (tag === 'rect') {
+            const x = n('x'), y = n('y'), w = n('width'), hh = n('height');
+            let rx = el.hasAttribute('rx') ? n('rx') : n('ry'), ry = el.hasAttribute('ry') ? n('ry') : rx;
+            rx = Math.min(rx, w / 2); ry = Math.min(ry, hh / 2);
+            if (!rx || !ry) return 'M ' + x + ' ' + y + ' H ' + (x + w) + ' V ' + (y + hh) + ' H ' + x + ' Z';
+            return ['M', x + rx, y, 'H', x + w - rx, 'A', rx, ry, 0, 0, 1, x + w, y + ry, 'V', y + hh - ry, 'A', rx, ry, 0, 0, 1, x + w - rx, y + hh,
+                'H', x + rx, 'A', rx, ry, 0, 0, 1, x, y + hh - ry, 'V', y + ry, 'A', rx, ry, 0, 0, 1, x + rx, y, 'Z'].join(' ');
+        }
+        if (tag === 'circle' || tag === 'ellipse') {
+            const cx = n('cx'), cy = n('cy'), rx = tag === 'circle' ? n('r') : n('rx'), ry = tag === 'circle' ? n('r') : n('ry');
+            return ['M', cx - rx, cy, 'A', rx, ry, 0, 1, 0, cx + rx, cy, 'A', rx, ry, 0, 1, 0, cx - rx, cy, 'Z'].join(' ');
+        }
+        if (tag === 'line') return 'M ' + n('x1') + ' ' + n('y1') + ' L ' + n('x2') + ' ' + n('y2');
+        if (tag === 'polyline' || tag === 'polygon') {
+            const q = String(el.getAttribute('points') || '').trim().split(/[\s,]+/).map(Number);
+            if (q.length < 4) return '';
+            let d = 'M ' + q[0] + ' ' + q[1];
+            for (let i = 2; i + 1 < q.length; i += 2) d += ' L ' + q[i] + ' ' + q[i + 1];
+            return d + (tag === 'polygon' ? ' Z' : '');
+        }
+        return '';
+    }
+    const INHERIT = ['fill', 'stroke', 'stroke-width', 'fill-opacity', 'stroke-opacity', 'fill-rule', 'font-size', 'text-anchor', 'visibility', 'font-style'];
+    function styleOf(el, parent) {
+        const st = Object.assign({}, parent, { opacity: (parent.opacity === undefined ? 1 : parent.opacity) });
+        const set = (k, v) => { if (v === undefined || v === null || v === '' || v === 'inherit') return; if (k === 'opacity') st.opacity *= parseFloat(v); else st[k] = String(v).trim(); };
+        INHERIT.concat(['opacity', 'display']).forEach((k) => set(k, el.getAttribute(k)));
+        String(el.getAttribute('style') || '').split(';').forEach((kv) => { const i = kv.indexOf(':'); if (i > 0) set(kv.slice(0, i).trim(), kv.slice(i + 1)); });
+        return st;
+    }
+    /** a fill: a colour, or url(#gradient) as our two-colour gradient */
+    function fillOf(doc, v, opacity, piece) {
+        const m = /url\(\s*#([^)\s]+)\s*\)/.exec(String(v || ''));
+        if (!m) { const c = cssColour(v === undefined ? 'black' : v, opacity); if (c) piece.fill = c; else piece.fill = '#00000000'; return; }
+        const g = doc.querySelector('[id="' + m[1] + '"]');
+        let el = g, stops = [];
+        // stops may come from the gradient it refers to
+        for (let k = 0; el && k < 4 && !stops.length; k++) {
+            stops = Array.prototype.slice.call(el.querySelectorAll('stop'));
+            const href = el.getAttribute('href') || el.getAttribute('xlink:href');
+            el = !stops.length && href ? doc.querySelector('[id="' + href.replace(/^#/, '') + '"]') : null;
+        }
+        if (!g || !stops.length) { piece.fill = '#808080' + 'ff'; return; }
+        const col = (s) => {
+            const st = styleOf(s, {});
+            return cssColour(st['stop-color'] || s.getAttribute('stop-color') || 'black', (parseFloat(st['stop-opacity'] || s.getAttribute('stop-opacity') || '1') || 0) * opacity) || '#00000000';
+        };
+        piece.fill = col(stops[0]); piece.fill2 = col(stops[stops.length - 1]);
+        if (stops.length > 2) piece.mid = Math.max(0.01, Math.min(0.99, parseFloat(stops[Math.floor(stops.length / 2)].getAttribute('offset')) || 0.5));
+        if (g.localName === 'radialGradient') piece.gradient = 'radial';
+        else {
+            const n = (k, d) => (g.hasAttribute(k) ? parseFloat(g.getAttribute(k)) : d);
+            piece.gradient = 'linear';
+            piece.angle = Math.round(Math.atan2(n('y2', 0) - n('y1', 0), n('x2', 1) - n('x1', 0)) * 180 / Math.PI);
+        }
+    }
+    /** an SVG file's shapes, gradients, text and pictures as artwork pieces, fitted into the design; -> how many */
+    async function importSvg(text) {
+        const doc = new DOMParser().parseFromString(text, 'image/svg+xml'), svg = doc.documentElement;
+        if (!svg || svg.localName !== 'svg' || doc.querySelector('parsererror')) throw new Error('not an SVG file');
+        const size = compiled.size;
+        let vb = String(svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+        if (vb.length !== 4 || !(vb[2] > 0 && vb[3] > 0)) vb = [0, 0, parseFloat(svg.getAttribute('width')) || size[0], parseFloat(svg.getAttribute('height')) || size[1]];
+        const k = Math.min(size[0] / vb[2], size[1] / vb[3]);
+        const root = [k, 0, 0, k, (size[0] - vb[2] * k) / 2 - vb[0] * k, (size[1] - vb[3] * k) / 2 - vb[1] * k];
+        const room = T.MAX_PIECES - (raw.pieces || []).length, out = [], waits = [];
+        let skipped = 0;
+        const SKIP = ['defs', 'clipPath', 'mask', 'metadata', 'title', 'desc', 'style', 'linearGradient', 'radialGradient', 'symbol', 'pattern', 'filter', 'marker'];
+        const walk = (el, m, st) => {
+            Array.prototype.forEach.call(el.children, (c) => {
+                if (SKIP.indexOf(c.localName) >= 0) return;
+                const cs = styleOf(c, st), cm = mul(m, parseTransform(c.getAttribute('transform')));
+                if (cs.display === 'none' || cs.visibility === 'hidden') return;
+                if (c.localName === 'g' || c.localName === 'a' || c.localName === 'svg' || c.localName === 'switch') { walk(c, cm, cs); return; }
+                if (out.length >= room) { skipped++; return; }
+                const scale = Math.sqrt(Math.abs(cm[0] * cm[3] - cm[1] * cm[2]));
+                if (c.localName === 'text') {
+                    const fs = (parseFloat(cs['font-size']) || 16) * scale, cell = fs / 0.74;
+                    const p0 = ap(cm, parseFloat(c.getAttribute('x')) || 0, parseFloat(c.getAttribute('y')) || 0);
+                    const anchor = { start: 'left', middle: 'center', end: 'right' }[cs['text-anchor']] || 'left';
+                    const txt = (c.textContent || '').replace(/\s+/g, ' ').trim();
+                    if (txt) out.push({ type: 'label', text: txt.slice(0, 60), x: r1(p0[0]), y: r1(p0[1] - 0.3 * cell), size: r1(Math.max(6, cell)), align: anchor,
+                        color: cssColour(cs.fill === undefined ? 'black' : cs.fill, (parseFloat(cs['fill-opacity'] || '1')) * cs.opacity) || '#ffffff',
+                        slant: cs['font-style'] === 'italic' ? 0.15 : 0 });
+                    return;
+                }
+                if (c.localName === 'image') {
+                    const href = c.getAttribute('href') || c.getAttribute('xlink:href') || '';
+                    if (!/^data:image\//.test(href)) { skipped++; return; }
+                    const x = parseFloat(c.getAttribute('x')) || 0, y = parseFloat(c.getAttribute('y')) || 0, w = parseFloat(c.getAttribute('width')) || 0, hh = parseFloat(c.getAttribute('height')) || 0;
+                    const a = ap(cm, x, y), b = ap(cm, x + w, y + hh), piece = { type: 'image', src: '', x: r1((a[0] + b[0]) / 2), y: r1((a[1] + b[1]) / 2), w: r1(Math.abs(b[0] - a[0])), h: r1(Math.abs(b[1] - a[1])), opacity: cs.opacity };
+                    out.push(piece);
+                    waits.push(pngOf(href, Math.max(2, piece.w), Math.max(2, piece.h)).then((p) => { piece.src = p.src; }, () => { piece.src = ''; }));
+                    return;
+                }
+                const d = shapeD(c);
+                if (!d) return;
+                const piece = { type: 'path', d: transformPath(d, cm), x: 0, y: 0, rule: cs['fill-rule'] === 'evenodd' ? 'evenodd' : 'nonzero' };
+                fillOf(doc, c.localName === 'line' ? 'none' : cs.fill, (parseFloat(cs['fill-opacity'] || '1')) * cs.opacity, piece);
+                const sc = cssColour(cs.stroke, (parseFloat(cs['stroke-opacity'] || '1')) * cs.opacity);
+                if (sc) { piece.stroke = sc; piece.strokeWidth = r1((parseFloat(cs['stroke-width']) || 1) * scale); }
+                if (piece.d.length > T.PIECES.path.d[2]) { skipped++; return; }
+                out.push(piece);
+            });
+        };
+        walk(svg, root, styleOf(svg, {}));
+        await Promise.all(waits);
+        const keep = out.filter((p) => p.type !== 'image' || p.src);
+        raw.pieces = (raw.pieces || []).concat(keep);
+        sel = -1;
+        changed(true);
+        if (skipped) note('Imported ' + keep.length + '; ' + skipped + ' left out (no room, too long, or a picture that is a link, not inside the file)');
+        return keep.length;
+    }
+
     /* ---------- files ---------- */
     function slug(s) { return (String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'my-design').slice(0, 40); }
     function exportText() { return JSON.stringify(minimal(compiled.theme), null, 2) + '\n'; }
@@ -458,12 +862,16 @@
     function note(s) { const n = $('#note'); n.textContent = s; clearTimeout(note.t); note.t = setTimeout(() => { n.textContent = ''; }, 4000); }
 
     /* ---------- start ---------- */
-    async function glyphs() {
-        const bin = atob(DATA.glyphs), b = new Uint8Array(bin.length);
+    async function wad(b64) {
+        const bin = atob(b64), b = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
         const dv = new DataView(b.buffer), w = dv.getUint16(4, true), hh = dv.getUint16(6, true);
         const stream = new Blob([b.slice(12)]).stream().pipeThrough(new DecompressionStream('gzip'));
-        const px = new Uint8Array(await new Response(stream).arrayBuffer());
+        return { w, h: hh, px: new Uint8Array(await new Response(stream).arrayBuffer()) };
+    }
+    async function glyphs() {
+        if (DATA.sdf) sdfAtlas = await wad(DATA.sdf);
+        const g = await wad(DATA.glyphs), w = g.w, hh = g.h, px = g.px;
         glyphTex = gl.createTexture();
         gl.bindTexture(gl.TEXTURE_2D, glyphTex);
         gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -497,6 +905,29 @@
         $('#add-map').addEventListener('click', () => addPiece('map'));
         $('#add-shape').addEventListener('click', () => addPiece('shape'));
         $('#add-icon').addEventListener('click', () => addPiece('icon'));
+        $('#add-path').addEventListener('click', () => addPiece('path'));
+        $('#to-art').addEventListener('click', makeArt);
+        $('#all-art').addEventListener('click', makeAllArt);
+        $('#add-label').addEventListener('click', () => addPiece('label'));
+        $('#add-image').addEventListener('change', (e) => {
+            const f = e.target.files[0];
+            e.target.value = '';
+            if (!f) return;
+            pictureOf(f).then((pic) => {
+                const size = compiled.size, k = Math.min(1, size[0] * 0.5 / pic.w, size[1] * 0.5 / pic.h);
+                raw.pieces = raw.pieces || [];
+                raw.pieces.push({ type: 'image', src: pic.src, x: size[0] / 2, y: size[1] / 2, w: Math.round(pic.w * k), h: Math.round(pic.h * k) });
+                sel = raw.pieces.length - 1;
+                changed(true);
+                note('Added ' + f.name + ' (' + Math.round(pic.src.length / 1024) + ' KB in the design file)');
+            }, (err) => note('Could not read ' + f.name + ': ' + err.message));
+        });
+        $('#import-svg').addEventListener('change', (e) => {
+            const f = e.target.files[0];
+            e.target.value = '';
+            if (!f) return;
+            f.text().then((txt) => importSvg(txt)).then((n) => note('Imported ' + n + ' pieces of artwork from ' + f.name), (err) => note('Could not import ' + f.name + ': ' + err.message));
+        });
         referenceControls();
         $('#up').addEventListener('click', () => movePiece(-1));
         $('#down').addEventListener('click', () => movePiece(1));
@@ -522,7 +953,7 @@
         if (saved && saved.pieces) note('Your last design, kept in this browser');
     }
 
-    window.SwcDesigner = { get raw() { return raw; }, get compiled() { return compiled; }, exportText, setDesign, select: (i) => { sel = i; listPieces(); fields(); overlay(); }, sim, ref,
+    window.SwcDesigner = { get raw() { return raw; }, get compiled() { return compiled; }, exportText, setDesign, importSvg, makeAllArt, get artReady() { return !artTimer || Object.keys(artTex).length; }, select: (i) => { sel = i; listPieces(); fields(); overlay(); }, sim, ref,
         placeReference };
     glyphs().then(start, (e) => { $('#glerror').textContent = 'The glyphs could not be loaded: ' + e.message; start(); });
 })();

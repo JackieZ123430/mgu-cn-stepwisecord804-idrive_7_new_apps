@@ -11,6 +11,8 @@
  *       piece: the index of the theme piece it draws (the designer selects and drags by it)
  *       role: { needle: value, min, max, start, sweep } | { text: value, cells, align, text } | { bar: value, ... } (bars
  *       and arcs) | { background: true } | { map: true } (the hole and the window, switched on while the map shows)
+ *       | { art: run, pieces: [index, ...], rect: { x, y, w, h }, underMap } (artwork drawn into a picture: shader ART,
+ *       its texture bound as u_art; w and h whole 4 x 4 blocks; underMap: the run comes before the map window)
  *   valueOf(name, values)                  a dial's value (speed in the unit shown, rpm, coolant, oil, fuel %)
  *   textCodes(role, values, env)           the glyph codes of a readout now (12 numbers)
  *   barState(role, values) -> { level, color }
@@ -23,9 +25,9 @@
  *   MAP_SIZE    the map's own picture (cluster-render's map target), the most a window shows of it
  */
 (function (root, factory) {
-    if (typeof module === 'object' && module.exports) module.exports = factory(require('./theme'));
-    else root.SwcLayout = factory(root.SwcTheme);
-}(this, function (T) {
+    if (typeof module === 'object' && module.exports) module.exports = factory(require('./theme'), require('./art2d'));
+    else root.SwcLayout = factory(root.SwcTheme, root.SwcArt2D);
+}(this, function (T, A) {
     'use strict';
     // icons: the app's own simple drawings (tools/make_cluster_art.js), in the private use area after the letters
     const ICON_NAMES = T.ICON_NAMES;
@@ -142,9 +144,21 @@
             uniforms: { u_top: T.color(bg.top), u_bottom: T.color(bg.bottom), u_glow: T.color(bg.glow), u_size: [size[0], size[1]],
                 u_hole: hole, u_holer: [win ? win.radius : 0, 0, 0] },
             role: { background: true } });
+        const runs = T.artRuns(theme.pieces), mapAt = theme.pieces.findIndex((p) => p.type === 'map');
         theme.pieces.forEach((p, i) => {
             const z = 1 + i * 4;
-            if (p.type === 'dial') {
+            const run = runs.findIndex((r) => r[0] === i);
+            if (T.isArt(p)) {
+                // artwork: the run's first piece makes its layer, the picture of the whole run
+                if (run >= 0) {
+                    const rect = artRect(runs[run].map((k) => theme.pieces[k]), size);
+                    if (rect) {
+                        layers.push({ shader: 'ART', klass: KLASS, z, x: rect.x, y: rect.y, w: rect.w, h: rect.h,
+                            uniforms: { u_uv: [1, 1] }, binds: { u_art: 'art' + run },
+                            role: { art: run, pieces: runs[run], rect, underMap: mapAt > i } });
+                    }
+                }
+            } else if (p.type === 'dial') {
                 const S = p.size, R = S / 2, sc = scale(p, env);
                 const labelCodes = [];
                 // numbers from labelFrom (the photo's scale: 0 has a tick, the numbers start at 1)
@@ -282,5 +296,23 @@
         return { level: Math.round(level * 200) / 200, color };
     }
 
-    return { compile, codes, codeOf, valueOf, textCodes, barState, scale, mapPart, fullOf, gaugeRole, CHARS, ATLAS, ICONS, ICON_NAMES, MAP_SIZE, SDF_SPREAD };
+    /** The picture's rect for a run of artwork pieces: what they cover, cut to the target, in whole 4 x 4 blocks. */
+    function artRect(pieces, size) {
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        pieces.forEach((p) => {
+            const b = A.bounds(p, { cell: [ATLAS.cellW, ATLAS.cellH], chars: CHARS });
+            if (!b) return;
+            x0 = Math.min(x0, b.x0); y0 = Math.min(y0, b.y0); x1 = Math.max(x1, b.x1); y1 = Math.max(y1, b.y1);
+        });
+        x0 = Math.max(0, Math.floor(x0)); y0 = Math.max(0, Math.floor(y0));
+        x1 = Math.min(size[0], Math.ceil(x1)); y1 = Math.min(size[1], Math.ceil(y1));
+        if (!(x1 > x0 && y1 > y0)) return null;
+        let w = Math.ceil((x1 - x0) / 4) * 4, h = Math.ceil((y1 - y0) / 4) * 4;
+        // (whole blocks: moved back from the edge where the target ends first)
+        const x = Math.max(0, Math.min(x0, size[0] - w)), y = Math.max(0, Math.min(y0, size[1] - h));
+        w = Math.min(w, size[0]); h = Math.min(h, size[1]);
+        return { x, y, w, h };
+    }
+
+    return { compile, artRect, codes, codeOf, valueOf, textCodes, barState, scale, mapPart, fullOf, gaugeRole, CHARS, ATLAS, ICONS, ICON_NAMES, MAP_SIZE, SDF_SPREAD };
 }));

@@ -104,6 +104,48 @@ const T = require('../apps/swc_cluster/theme');
     await p.selectOption('#template', 'sport');
     if (await p.isVisible('#ask-yes')) await p.click('#ask-yes');
     check((await p.evaluate(() => window.SwcDesigner.raw.pieces.length)) >= 30, 'start from Sport');
+    // Sport is at the layer limit: its decoration made artwork frees layers, the look the same
+    const full = await p.evaluate(() => window.SwcDesigner.compiled.layerCount);
+    const made = await p.evaluate(() => window.SwcDesigner.makeAllArt());
+    check(full === 60 && made.n >= 20 && made.after <= 40, 'Sport: ' + made.n + ' pieces made artwork, ' + made.before + ' layers to ' + made.after);
+    await p.waitForFunction(() => window.SwcDesigner.artReady, null, { timeout: 20000 });
+    await p.waitForTimeout(500);
+    if (process.argv[2]) await p.screenshot({ path: process.argv[2].replace(/\.png$/, '-sport-art.png') });
+    // artwork: a path and a label, drawn into a picture that costs one layer for both
+    await p.click('#add-dial');           // (something that isn't artwork last: the two start a run of their own)
+    const before = await p.evaluate(() => window.SwcDesigner.compiled.layerCount);
+    await p.click('#add-path');
+    await p.click('#add-label');
+    await p.waitForFunction(() => window.SwcDesigner.artReady, null, { timeout: 10000 });
+    await p.waitForTimeout(300);
+    check((await p.evaluate(() => window.SwcDesigner.compiled.layerCount)) === before + 1, 'a path and a label: one layer for both');
+    check(await p.evaluate(() => window.SwcDesigner.compiled.layers.some((l) => l.shader === 'ART')), 'drawn as artwork (ART)');
+    await p.fill('#f-text', 'ARTWORK');
+    await p.waitForTimeout(400);
+    check((await p.evaluate(() => window.SwcDesigner.raw.pieces.slice(-1)[0].text)) === 'ARTWORK', 'a label edited');
+    // an SVG: a gradient panel, a stroked circle turned by a group, an arc path, a polygon, text
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">'
+        + '<stop offset="0" stop-color="#203040"/><stop offset="1" stop-color="#05080c"/></linearGradient></defs>'
+        + '<rect x="40" y="40" width="880" height="280" rx="24" fill="url(#g)" stroke="#5a6a80" stroke-width="2"/>'
+        + '<g transform="translate(480 180) scale(1.5)"><circle r="80" fill="none" stroke="rgb(255,92,31)" stroke-width="4"/></g>'
+        + '<path d="M 200 300 A 120 120 0 0 1 440 300" fill="none" stroke="white" stroke-width="6"/>'
+        + '<polygon points="700,100 760,100 730,160" fill="#ffcc00" opacity="0.5"/>'
+        + '<text x="480" y="60" font-size="24" fill="#ffffff" text-anchor="middle">IMPORTED</text></svg>';
+    const nSvg = await p.evaluate(() => window.SwcDesigner.raw.pieces.length);
+    const got = await p.evaluate((t) => window.SwcDesigner.importSvg(t), svg);
+    check(got === 5, 'an SVG imported: ' + got + ' pieces');
+    const imp = await p.evaluate((n) => window.SwcDesigner.raw.pieces.slice(n), nSvg);
+    check(imp[0].gradient === 'linear' && imp[0].angle === 90 && /^#203040/.test(imp[0].fill) && /^#05080c/.test(imp[0].fill2), 'its gradient: ' + imp[0].fill + ' to ' + imp[0].fill2 + ', angle ' + imp[0].angle);
+    check(imp[1].strokeWidth === 12 && /^#ff5c1f/.test(imp[1].stroke) && /^M 720 360/.test(imp[1].d), 'the circle, turned and scaled by its group (x2 to the cluster): ' + imp[1].d.slice(0, 30));
+    check(/C /.test(imp[2].d) && imp[2].fill === '#00000000', 'the arc as curves, not filled');
+    check(/80$/.test(imp[3].fill), 'opacity in the colour: ' + imp[3].fill);
+    check(imp[4].type === 'label' && imp[4].text === 'IMPORTED' && imp[4].align === 'center' && Math.abs(imp[4].size - 64.9) < 0.2, 'text as a label: size ' + imp[4].size);
+    await p.waitForTimeout(500);
+    const artSaved = JSON.parse(await p.evaluate(() => window.SwcDesigner.exportText()));
+    const nr = T.normalize(artSaved);
+    check(nr.problems.length === 0, 'the design with artwork saves cleanly' + (nr.problems.length ? ': ' + nr.problems.join('; ') : ''));
+    const runsNow = T.artRuns(nr.theme.pieces);
+    check(runsNow.length <= T.MAX_ART_RUNS && runsNow[runsNow.length - 1].length === 7, 'the path, label and SVG together: one picture (' + runsNow.length + ' in all)');
     if (process.argv[2]) {          // a clean picture for the README: no export box or note left from the steps above
         await p.evaluate(() => { document.getElementById('export').hidden = true; document.getElementById('note').textContent = ''; });
         await p.screenshot({ path: process.argv[2] });

@@ -15,6 +15,13 @@
  *                                the map is told to draw nothing), or null
  *   v.setMapLive(on)             the map shows in the window (cluster-render's hosting event): the background is cut
  *                                out there and the window clear
+ *   v.art                        the artwork's state: [{ run, state: 'drawing' | 'shown' | 'half' | 'error', ms, cached, why }]
+ *
+ * Artwork (theme.js ART: paths, labels, pictures): each run of it is drawn into a picture (art2d.js) after the
+ * other layers are made, a piece at a time with a pause between pieces, compressed (etc2.js, in bands, the same),
+ * kept in the cache folder (art-<hash>.etc2: the next start shows it at once), then sent once as an etc2rgba asset
+ * that one ART layer shows. Should cluster-render refuse the compressed texture, the picture goes as an uncompressed
+ * one of half the size, scaled up (memory: 1/4 x 2, as uncompressed textures count twice).
  *
  * The map: Maps on cluster (robertnisipeanu/idrive-apps' waze-on-cluster) draws the phone's map on cluster-render's
  * map target, which a design on the whole cluster covers. With a map window, the design hosts that target in it
@@ -24,13 +31,21 @@
  *
  * LATENCY is the latency test's own theme: one rev counter in the map window, between the factory dials.
  */
+const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const art = require('./art');
+const A = require('./art2d');
+const E = require('./etc2');
+const PNG = require('./png');
 const S = require('./shaders');
 const L = require('./layout');
 const T = require('./theme');
 const { Needle } = require('./needle');
 const { Scene3D } = require('./scene3d');
+
+const ART_VERSION = 1;          // (in the cache's key: a change to how artwork is drawn draws it again)
+const pause = () => new Promise((res) => setImmediate(res));
 
 const LATENCY = T.normalize({
     schema: 1, name: 'Latency test', target: 'map',
@@ -42,7 +57,13 @@ class ClusterView {
     constructor(cr, opts) {
         this.cr = cr;
         this.dir = (opts && opts.dir) || __dirname;
+        this.cacheDir = (opts && opts.cacheDir) || null;
         this.log = opts && opts.log;
+        this.gen = 0;            // a build's number: artwork still drawing for an older one is thrown away
+        this.art = [];
+        this.artAssets = {};     // asset ref -> what to do should it be refused
+        this.sdf = null;
+        if (cr && typeof cr.on === 'function') cr.on('layer', (ref, state, reason) => { if (state === 'error' && this.artAssets[ref]) this._artRefused(ref, reason); });
         this.built = null;
         this.refs = [];
         this.needles = [];
@@ -77,11 +98,14 @@ class ClusterView {
             this.built = this.s3.built;
             return;
         }
+        const gen = ++this.gen;
         const c = L.compile(theme, env), target = c.target;
         const needsGlyphs = c.layers.some((l) => l.binds && l.binds.u_glyphs);
         const glyphRef = needsGlyphs ? this._glyphAsset(target) : null;
         const layers = [];
+        const arts = [];
         c.layers.forEach((spec) => {
+            if (spec.role && spec.role.art !== undefined) { arts.push(spec); return; }        // drawn once the rest is up
             const o = { target, klass: spec.klass, z: spec.z, x: spec.x, y: spec.y, w: spec.w, h: spec.h, fs: S[spec.shader], blend: 'premultiplied' };
             if (spec.px !== undefined) { o.px = spec.px; o.py = spec.py; }
             if (spec.rotate !== undefined) o.rotate = spec.rotate;
@@ -109,7 +133,103 @@ class ClusterView {
             this.map = 'hidden';
         } else this.map = null;
         this.built = { theme, env, target };
-        if (this.log) this.log.info('cluster: built "' + theme.name + '" on ' + target + ' (' + layers.length + ' layers)');
+        this.art = arts.map((spec) => ({ run: spec.role.art, state: 'drawing' }));
+        arts.forEach((spec) => this._artwork(spec, theme, c, gen).catch((e) => {
+            const st = this.art.filter((a) => a.run === spec.role.art)[0];
+            if (st) { st.state = 'error'; st.why = String(e && e.message || e); }
+            if (this.log) this.log.warn('cluster: artwork ' + spec.role.art + ': ' + (e && e.stack || e));
+        }));
+        if (this.log) this.log.info('cluster: built "' + theme.name + '" on ' + target + ' (' + layers.length + ' layers' + (arts.length ? ', ' + arts.length + ' of artwork to draw' : '') + ')');
+    }
+
+    /** the options art2d needs: the distance-field glyphs, and pictures decoded once */
+    _artOpts() {
+        if (!this.sdf) this.sdf = art.load(path.join(this.dir, 'glyphs-sdf.wad'));
+        const images = {};
+        return {
+            atlas: this.sdf, chars: L.CHARS, cell: [L.ATLAS.cellW, L.ATLAS.cellH], cols: L.ATLAS.cols, spread: L.SDF_SPREAD,
+            image: (src) => {
+                if (!(src in images)) {
+                    try { images[src] = PNG.fromDataUrl(src); } catch (e) { images[src] = null; if (this.log) this.log.warn('cluster: a picture: ' + e.message); }
+                }
+                return images[src];
+            },
+        };
+    }
+
+    /** a run's picture: premultiplied RGBA of its rect, drawn a piece at a time; under the map window: cut out there */
+    async _draw(spec, theme, c) {
+        const r = spec.role.rect, d = A.begin(r, this._artOpts());
+        for (const i of spec.role.pieces) { d.draw(theme.pieces[i]); await pause(); }
+        const pic = d.finish();
+        if (spec.role.underMap && c.map) {
+            // (what the map is drawn over: transparent there, as the background is)
+            const m = c.map, x0 = Math.max(0, m.x - r.x), y0 = Math.max(0, m.y - r.y), x1 = Math.min(r.w, m.x + m.w - r.x), y1 = Math.min(r.h, m.y + m.h - r.y);
+            for (let y = y0; y < y1; y++) pic.px.fill(0, (y * r.w + x0) * 4, (y * r.w + x1) * 4);
+        }
+        return pic;
+    }
+
+    async _artwork(spec, theme, c, gen) {
+        const t0 = Date.now(), r = spec.role.rect, target = c.target, st = this.art.filter((a) => a.run === spec.role.art)[0];
+        const key = crypto.createHash('sha1').update(JSON.stringify({ v: ART_VERSION, r, map: spec.role.underMap ? c.map : null,
+            p: spec.role.pieces.map((i) => theme.pieces[i]) })).digest('hex').slice(0, 20);
+        const file = this.cacheDir ? path.join(this.cacheDir, 'art-' + key + '.etc2') : null;
+        let data = null;
+        if (file) { try { data = fs.readFileSync(file); if (data.length !== r.w * r.h) data = null; } catch (e) { data = null; } }
+        const cached = !!data;
+        if (!data) {
+            const pic = await this._draw(spec, theme, c);
+            if (gen !== this.gen) return;
+            data = Buffer.from((await E.encodeAsync(pic.px, r.w, r.h, pause)).buffer);
+            if (file) {
+                try {
+                    // (the cache keeps the last 24 pictures)
+                    const old = fs.readdirSync(this.cacheDir).filter((n) => /^art-.*\.etc2$/.test(n))
+                        .map((n) => ({ n, t: fs.statSync(path.join(this.cacheDir, n)).mtime.getTime() })).sort((a, b) => b.t - a.t);
+                    old.slice(23).forEach((o) => fs.unlinkSync(path.join(this.cacheDir, o.n)));
+                    fs.writeFileSync(file, data);
+                } catch (e) { if (this.log) this.log.warn('cluster: artwork cache: ' + e.message); }
+            }
+        }
+        if (gen !== this.gen || !this.built) return;
+        const asset = this.cr.asset({ target, format: 'etc2rgba', w: r.w, h: r.h });
+        this.cr.pixels(asset, null, data);
+        const eff = this._artLayer(spec, target, asset);
+        this.artAssets[asset] = { spec, theme, c, gen, eff };
+        if (st) { st.state = 'shown'; st.ms = Date.now() - t0; st.cached = cached; }
+        if (this.log) this.log.info('cluster: artwork ' + spec.role.art + ' (' + r.w + 'x' + r.h + ') ' + (cached ? 'from the cache' : 'drawn') + ' in ' + (Date.now() - t0) + ' ms');
+    }
+
+    _artLayer(spec, target, asset) {
+        const eff = this.cr.effect({ target, klass: spec.klass, z: spec.z, x: spec.x, y: spec.y, w: spec.w, h: spec.h, fs: S.ART, blend: 'premultiplied' });
+        this.cr.uniform(eff, 'u_uv', [1, 1]);
+        this.cr.bind(eff, 'u_art', asset);
+        // dropped in reverse: the layer, then its texture
+        this.refs.push(asset, eff);
+        return eff;
+    }
+
+    /** cluster-render refused a compressed picture: the same at half size, uncompressed */
+    _artRefused(ref, reason) {
+        const a = this.artAssets[ref];
+        delete this.artAssets[ref];
+        if (!a || a.gen !== this.gen || !this.built) return;
+        if (this.log) this.log.warn('cluster: artwork ' + a.spec.role.art + ' refused compressed (' + reason + '): sent at half size');
+        [a.eff, ref].forEach((x) => { this.cr.drop(x); this.refs = this.refs.filter((y) => y !== x); });
+        const st = this.art.filter((s) => s.run === a.spec.role.art)[0];
+        this._draw(a.spec, a.theme, a.c).then((pic) => {
+            if (a.gen !== this.gen || !this.built) return;
+            const w = pic.w >> 1, h = pic.h >> 1, half = Buffer.alloc(w * h * 4);
+            for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let k = 0; k < 4; k++) {
+                const i = ((2 * y) * pic.w + 2 * x) * 4 + k;
+                half[(y * w + x) * 4 + k] = (pic.px[i] + pic.px[i + 4] + pic.px[i + pic.w * 4] + pic.px[i + pic.w * 4 + 4] + 2) >> 2;
+            }
+            const asset = this.cr.asset({ target: a.c.target, format: 'rgba8', w, h, sampling: 'bilinear' });
+            this.cr.pixels(asset, null, half);
+            this._artLayer(a.spec, a.c.target, asset);
+            if (st) { st.state = 'half'; st.why = String(reason || ''); }
+        }).catch((e) => { if (st) { st.state = 'error'; st.why = String(e && e.message || e); } });
     }
 
     setMapLive(on) {
@@ -154,7 +274,8 @@ class ClusterView {
         }
         if (this.map) this.cr.unhost('map');           // (the map goes back to its own place)
         for (let i = this.refs.length - 1; i >= 0; i--) this.cr.drop(this.refs[i]);
-        this.refs = []; this.needles = []; this.texts = []; this.bars = [];
+        this.gen++;
+        this.refs = []; this.needles = []; this.texts = []; this.bars = []; this.art = []; this.artAssets = {};
         this.map = null; this.mapLive = false; this.hole = null;
         if (this.built && this.log) this.log.info('cluster: dropped (the factory gauges come back)');
         this.built = null;
